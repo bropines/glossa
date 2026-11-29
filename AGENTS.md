@@ -182,6 +182,23 @@ and needs the docs in `docs/modules/` updated in the same change.
 new flag into `docs/cli.md`, and anything a user would notice into
 `CHANGELOG.md` under *Unreleased*, in the same change.
 
+## Threat model
+
+Glossa is a local engine; whoever holds the control API token is trusted
+(it is the user's own script, tray, CLI or page). The adversaries are:
+
+- web pages in the user's browser: CSRF, `<img>` requests and DNS rebinding
+  against `127.0.0.1` — hence browser requests without the token are
+  refused and a loopback-only server checks the `Host`;
+- other programs and users on the machine for the tokenless pot-app routes;
+- network peers without the token when `bind` goes beyond loopback, and
+  plain-HTTP sniffing there — hence admin routes answer only on loopback.
+
+Do not add checks on requests that already carry the right token, and do not
+break LAN, mDNS or tailnet use (any `Host` is fine beyond loopback). Paths in
+the user's own data dir (locales, modules they installed) may be symlinks.
+Anything stricter is asked about first, and every refusal says why.
+
 ## Style
 
 - Comments explain why, not what, in full sentences. Match the density of
