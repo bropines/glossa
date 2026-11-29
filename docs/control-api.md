@@ -175,7 +175,7 @@ Errors have a status code and a body of the form:
 |---|---|
 | 400 | Invalid JSON, a missing `text`, empty text, an unknown language, capability, service or OCR engine id, a boolean that is not one, an unknown OCR `format`, the same source and target language, a configuration problem with a translation service. |
 | 401 | The token is missing or wrong. |
-| 403 | The request came from a browser: it carries an `Origin`, `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, `Sec-Fetch-User` or `Referer` header (any value). Or its `Host` header is a name other than `localhost`. Or it asks for one of the [routes answered to this machine only](#routes-for-this-machine-only) from another machine (see [Security](#security)). |
+| 403 | The request came from a browser without the token: it carries an `Origin`, `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, `Sec-Fetch-User` or `Referer` header (any value). Or, on a server listening on loopback only, it has no token and its `Host` header is a name other than `localhost`. Or it asks for one of the [routes answered to this machine only](#routes-for-this-machine-only) from another machine (see [Security](#security)). |
 | 404 | No such route or action; no service can do what was asked (no speech service). |
 | 405 | The path exists but not for this method; the `Allow` header lists the methods it answers. |
 | 412 | The service needs a key that is not set, a module's files have not been downloaded ([`/v1/assets`](#v1assets)), or a Python module's Python or packages are not there yet ([`/v1/python`](#v1python)). |
@@ -877,19 +877,25 @@ In Windows PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`; call
   memory or threads through the port.
 - **Prefer the header.** A token in the query string ends up in shell
   history and in the process list while `curl` runs.
-- **Browsers are refused.** A request with any of the headers only
-  browsers send gets 403, whatever the value and even with the token:
+- **Browsers are refused without the token.** A request without the
+  token that carries any of the headers only browsers send gets 403,
+  whatever the value:
   `Origin` (scripts and form posts; `null` from sandboxed frames and
   `file:` pages), `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`,
   `Sec-Fetch-User` (every request of a current browser, images and links
   included) and `Referer`. `curl`, PowerShell, AutoHotkey and the like send
-  none of these.
+  none of these. A browser request that carries the right token is
+  answered: a page can attach the `Authorization` header only from a
+  script, which takes a CORS preflight Glossa never grants to other
+  sites, so such a request comes from your own page or extension that
+  knows the token.
 - **The `Host` is checked.** It must be `127.0.0.1`, another loopback
   address, `[::1]` or `localhost`, with any port (or absent, which browsers
   never do). A page that points its own domain at 127.0.0.1 (DNS
-  rebinding) still sends its domain as the host and gets 403. A server
-  listening beyond loopback also accepts its network address as the host,
-  but never a domain name.
+  rebinding) still sends its domain as the host and gets 403. This check
+  applies to requests without the token. A server listening beyond
+  loopback, where the token is required, accepts any host: its address,
+  a LAN or mDNS name (`box.local`) or a tailnet name (`box.tailnet.ts.net`).
 - **What the token allows.** Translating text through your configured
   services (with your keys), typing into the foreground program
   (`replace_selection`, `convert_layout`), showing the clipboard

@@ -7,6 +7,16 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Fixed
+
+- Control API: a server listening beyond loopback (`bind = "0.0.0.0:…"`)
+  answers by name too — a LAN or mDNS name (`box.local`) or a tailnet's
+  MagicDNS name (`box.tailnet.ts.net`); it took only an IP address.
+- Control API: a browser request that carries the right token is answered,
+  so your own page or extension can call Glossa. Without the token,
+  browser requests are still refused, and a loopback-only server still
+  checks the `Host` against DNS rebinding.
+
 ## [0.1.2] - 2026-11-28
 
 ### Added

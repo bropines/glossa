@@ -38,10 +38,16 @@
 //! `[server] pot_routes_without_token` switched on (it is off unless the
 //! user or the pot-app import turned it on), and then only from a loopback
 //! peer; they can only open windows, never return data, and take a small
-//! body. Any request carrying a header only browsers send (`Origin`,
-//! `Sec-Fetch-*`, `Referer`) is refused, so a web page cannot reach the API
-//! from the user's browser, not even with an `<img>`; and the `Host` must
-//! be an address or `localhost`, which defeats DNS rebinding.
+//! body. A request without the token that carries a header only browsers
+//! send (`Origin`, `Sec-Fetch-*`, `Referer`) is refused, so a web page cannot
+//! reach the API from the user's browser, not even with an `<img>`; and,
+//! while the server listens on loopback only, the `Host` must be an address
+//! or `localhost`, which defeats DNS rebinding. A request that carries the
+//! token is let through from a browser too: a page can only attach the
+//! `Authorization` header from a script, which needs a CORS preflight this
+//! server never grants, so it reaches us only from the user's own tool that
+//! knows the token. Listening beyond loopback (token required) any `Host`
+//! is accepted, names included (`box.local`, `box.tailnet.ts.net`).
 //!
 //! Listening beyond loopback (`bind = "0.0.0.0:…"`) is plain HTTP: the
 //! token crosses the network in the clear. So whatever changes the program
@@ -459,8 +465,9 @@ fn from_a_browser(req: &Request) -> bool {
 /// 127.0.0.1 (DNS rebinding) still sends that domain as the host, so it is
 /// refused here even if it slipped past the browser checks. A server
 /// listening beyond loopback (`bind = "0.0.0.0:…"`, token required) is
-/// reached by its network address, so any IP address is accepted there,
-/// but still never a domain name. No `Host` at all is accepted: browsers
+/// reached by whatever name the network gives it — an address, a LAN or
+/// mDNS name, a tailnet's MagicDNS name — so any host but the unspecified
+/// address is accepted there. No `Host` at all is accepted: browsers
 /// always send one.
 fn host_allowed(host: Option<&str>, listening_beyond_loopback: bool) -> bool {
     let Some(host) = host.map(str::trim) else { return true };
@@ -484,7 +491,7 @@ fn host_allowed(host: Option<&str>, listening_beyond_loopback: bool) -> bool {
         // Never the unspecified address: a web page can name `0.0.0.0` to
         // reach a server on this computer.
         Ok(ip) => ip.is_loopback() || (listening_beyond_loopback && !ip.is_unspecified()),
-        Err(_) => false,
+        Err(_) => listening_beyond_loopback && !name.is_empty(),
     }
 }
 
@@ -600,11 +607,12 @@ fn trust_route(engine: &Engine, rest: &str, body: &Value) -> Reply {
 }
 
 fn route(engine: &Engine, shared: &Shared, req: &mut Request) -> Reply {
-    if from_a_browser(req) {
-        return Reply::error(403, "browser requests are not accepted");
+    let with_token = authorised(engine, req);
+    if from_a_browser(req) && !with_token {
+        return Reply::error(403, "browser requests are not accepted without the token");
     }
     let beyond_loopback = engine.config().server.bind.parse::<SocketAddr>().is_ok_and(|a| !a.ip().is_loopback());
-    if !host_allowed(header(req, "Host"), beyond_loopback) {
+    if !with_token && !host_allowed(header(req, "Host"), beyond_loopback) {
         return Reply::error(403, "the Host header must be 127.0.0.1, localhost or [::1]");
     }
     let url = req.url().to_owned();
@@ -619,7 +627,7 @@ fn route(engine: &Engine, shared: &Shared, req: &mut Request) -> Reply {
         }
         return Reply::json(200, health);
     }
-    if !authorised(engine, req) && !pot_route_open(engine, req, &path) {
+    if !with_token && !pot_route_open(engine, req, &path) {
         return Reply::error(401, "missing or wrong token");
     }
     if is_admin_route(&path) && !is_loopback_peer(req.peer().ip()) {
@@ -1076,14 +1084,25 @@ mod tests {
     }
 
     #[test]
-    fn browser_requests_are_refused() {
+    fn browser_requests_are_refused_without_the_token() {
         let (e, dir) = engine();
         let server = start(e).unwrap();
         let (status, _) = request(
             server.addr,
-            "GET /v1/services HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n",
+            "GET /v1/services HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n",
         );
         assert_eq!(status, 403);
+        let (status, _) = request(
+            server.addr,
+            "GET /v1/services HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n",
+        );
+        assert_eq!(status, 403);
+        // The user's own page or extension that holds the token gets in.
+        let (status, _) = request(
+            server.addr,
+            "GET /v1/services HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret\r\nOrigin: http://localhost:5173\r\nConnection: close\r\n\r\n",
+        );
+        assert_eq!(status, 200);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1196,7 +1215,7 @@ mod tests {
         let server = start(e).unwrap();
         let (status, _) = request(
             server.addr,
-            "GET /v1/services HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret\r\nOrigin: null\r\nConnection: close\r\n\r\n",
+            "GET /v1/services HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: null\r\nConnection: close\r\n\r\n",
         );
         assert_eq!(status, 403);
         // Not even pot-app's open routes take a browser request.
@@ -1226,12 +1245,10 @@ mod tests {
                 &format!("GET /selection_translate HTTP/1.1\r\nHost: 127.0.0.1\r\n{extra}Connection: close\r\n\r\n"),
             );
             assert_eq!(status, 403, "{extra}");
-            // The token does not make a browser request acceptable either.
+            // Without the token a browser request stays refused on a token route too.
             let (status, _) = request(
                 server.addr,
-                &format!(
-                    "GET /v1/services HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret\r\n{extra}Connection: close\r\n\r\n"
-                ),
+                &format!("GET /v1/services HTTP/1.1\r\nHost: 127.0.0.1\r\n{extra}Connection: close\r\n\r\n"),
             );
             assert_eq!(status, 403, "{extra}");
         }
@@ -1288,7 +1305,10 @@ mod tests {
         // Listening on the network: its address is fine, a name still is not.
         assert!(host_allowed(Some("192.168.1.5:60828"), true));
         assert!(host_allowed(Some("[fe80::1]:60828"), true));
-        assert!(!host_allowed(Some("glossa.lan:60828"), true));
+        assert!(host_allowed(Some("glossa.lan:60828"), true));
+        assert!(host_allowed(Some("box.tailnet.ts.net:60828"), true));
+        assert!(host_allowed(Some("box.local"), true));
+        assert!(!host_allowed(Some("0.0.0.0:60828"), true));
     }
 
     #[test]
