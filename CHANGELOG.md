@@ -7,6 +7,8 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-11-29
+
 ### Fixed
 
 - Control API: a server listening beyond loopback (`bind = "0.0.0.0:…"`)
