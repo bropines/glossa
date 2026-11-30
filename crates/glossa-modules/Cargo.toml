@@ -33,7 +33,7 @@ rquickjs = { workspace = true, optional = true }
 stacker = { workspace = true, optional = true }
 libloading = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
-md-5 = "0.10"
+md-5 = "0.11"
 sha1 = "0.10"
 sha2 = "0.10"
 hmac = "0.12"
