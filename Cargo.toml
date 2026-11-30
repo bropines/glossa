@@ -63,7 +63,7 @@ unicode-bidi = "0.3"
 unicode-segmentation = "1"
 base64 = "0.23"
 time = { version = "0.3", features = ["formatting", "parsing", "macros", "local-offset", "serde"] }
-rand = "0.9"
+rand = "0.10"
 regex = "1"
 
 # -- i/o --------------------------------------------------------------------
