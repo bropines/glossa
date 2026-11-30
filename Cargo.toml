@@ -80,7 +80,7 @@ eframe = { version = "0.37", default-features = false }
 egui = "0.37"
 egui_extras = "0.37"
 arboard = "3"
-global-hotkey = "0.9"
+global-hotkey = "0.10"
 tray-icon = "0.26"
 xcap = "0.9"
 rfd = "0.18"
