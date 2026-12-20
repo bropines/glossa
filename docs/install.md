@@ -101,6 +101,9 @@ There are no 32-bit builds, and none for Windows 7 or 8.
 
 ### The installer
 
+The installer follows the Windows light or dark theme with Inno Setup
+6.7 or later. The shortcuts and startup options are on the same page.
+
 Run `glossa-…-windows-setup.exe`. It installs for your account only, into
 `%LOCALAPPDATA%\Programs\Glossa`, and needs no administrator rights. The
 first page offers to install for all users instead (into `Program Files`;

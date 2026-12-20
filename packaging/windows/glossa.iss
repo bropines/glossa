@@ -30,6 +30,12 @@
 #ifndef StageDir
   #error Pass /DStageDir=<folder holding glossa.exe and the rest>
 #endif
+#if !FileExists(StageDir + "\glossa.exe") || !FileExists(StageDir + "\glossa-cli.exe")
+  #error Stage both Glossa executables before compiling the installer
+#endif
+#if !FileExists(StageDir + "\THIRD-PARTY-NOTICES.txt")
+  #error Stage the third-party notices for this target
+#endif
 ; The processor the executables in StageDir are built for: x64 (default) or
 ; arm64. An arm64 installer runs only on ARM Windows; the x64 one installs
 ; there too, under emulation.
@@ -97,7 +103,18 @@ OutputBaseFilename=glossa-{#MyAppVersion}-{#ArchName}-windows-setup
 SetupIconFile={#RepoDir}\assets\icons\glossa.ico
 UninstallDisplayIcon={app}\glossa.exe
 UninstallDisplayName=Glossa
+#if Ver >= EncodeVer(6, 7, 0)
+WizardStyle=modern dynamic windows11 hidebevels
+WizardBackColor=#F6F9FE
+WizardBackColorDynamicDark=#18212F
+WizardSmallImageFile={#RepoDir}\assets\icons\glossa.png
+WizardSmallImageFileDynamicDark={#RepoDir}\assets\icons\glossa.png
+WizardImageFile={#RepoDir}\assets\icons\glossa.png
+WizardImageFileDynamicDark={#RepoDir}\assets\icons\glossa.png
+#else
 WizardStyle=modern
+#endif
+WizardSizePercent=110
 Compression=lzma2/max
 SolidCompression=yes
 ; Glossa lives in the tray and keeps its executable open. The Restart
@@ -109,7 +126,31 @@ RestartApplications=no
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
+[LangOptions]
+DialogFontName=Segoe UI
+DialogFontSize=10
+
+[Messages]
+en.WizardLicense=Glossa {#MyAppVersion}
+ru.WizardLicense=Glossa {#MyAppVersion}
+en.LicenseLabel=Translate selected text and text on your screen.
+ru.LicenseLabel=Перевод выделенного текста и текста на экране.
+en.LicenseLabel3=Glossa is open source. You may use it under the MIT or Apache 2.0 licence.
+ru.LicenseLabel3=Glossa распространяется по лицензии MIT или Apache 2.0 на ваш выбор.
+en.WizardSelectTasks=Shortcuts and startup
+ru.WizardSelectTasks=Ярлыки и запуск
+en.SelectTasksDesc=How would you like to open Glossa?
+ru.SelectTasksDesc=Как вам удобнее запускать Glossa?
+en.SelectTasksLabel2=Glossa will appear in the Start menu. At sign-in it starts quietly in the system tray.
+ru.SelectTasksLabel2=Glossa появится в меню «Пуск». При автозапуске программа откроется в трее.
+en.FinishedHeadingLabel=Glossa is ready
+ru.FinishedHeadingLabel=Glossa готова к работе
+en.FinishedLabel=Select text in any app and press your translation hotkey. You can change hotkeys from the Glossa tray menu under Options.
+ru.FinishedLabel=Выделите текст в приложении и нажмите клавиши перевода. Изменить сочетания можно в настройках Glossa через меню в трее.
+
 [CustomMessages]
+en.UpgradeSummary=Glossa will update in place. Your settings, history and installed modules will stay with you.
+ru.UpgradeSummary=Glossa обновится в текущей папке. Настройки, история и установленные модули сохранятся.
 en.StartupGroup=Startup:
 ru.StartupGroup=Автозапуск:
 en.AutostartTask=Start Glossa when I sign in to Windows
@@ -199,8 +240,8 @@ end;
 
 function InitializeSetup(): Boolean;
 begin
-  IsUpgrade := RegQueryStringValue(HKCU, UninstallKey, 'Inno Setup: App Path', PreviousDir) or
-    RegQueryStringValue(HKLM, UninstallKey, 'Inno Setup: App Path', PreviousDir);
+  { A per-user copy and an all-users copy have independent uninstallers. }
+  IsUpgrade := RegQueryStringValue(HKA, UninstallKey, 'Inno Setup: App Path', PreviousDir);
   WasRunning := IsUpgrade and GlossaProcesses(ExeIn(PreviousDir), False);
   Result := True;
 end;
@@ -214,8 +255,35 @@ begin
   Result := '';
 end;
 
+procedure InitializeWizard;
+var
+  Side: Integer;
+begin
+#if Ver >= EncodeVer(6, 7, 0)
+  with WizardForm.WizardSmallBitmapImage do
+  begin
+    Side := Height * 2 div 3;
+    Left := Left - ScaleX(8);
+    Top := Top + (Height - Side) div 2;
+    Width := Side;
+    Height := Side;
+  end;
+  { Centre the square logo in the space reserved for the tall illustration. }
+  with WizardForm.WizardBitmapImage2 do
+  begin
+    Side := Width * 2 div 3;
+    Left := Left + (Width - Side) div 2;
+    Top := Top + (Height - Side) div 2;
+    Width := Side;
+    Height := Side;
+  end;
+#endif
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if (CurPageID = wpReady) and IsUpgrade then
+    WizardForm.ReadyLabel.Caption := CustomMessage('UpgradeSummary');
   { On an upgrade the autostart box shows what is in force now, which the
     user may have changed in Glossa's options since the last install. }
   if (CurPageID = wpSelectTasks) and IsUpgrade and not TasksPreset then

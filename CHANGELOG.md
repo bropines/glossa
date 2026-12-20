@@ -7,6 +7,12 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Changed
+
+- The Windows installer follows the system light or dark theme with Inno
+  Setup 6.7 or later. It shows the Glossa icon and explains what an upgrade
+  keeps in both English and Russian.
+
 ### Fixed
 
 - Windows: the translation popup opens at its own size without flashing a
