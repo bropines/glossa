@@ -13,6 +13,9 @@ the notes of its GitHub release.
   large window or briefly showing the main window when waking from the tray.
 - Windows: opening the main window after a popup with the GPU renderer
   could hang while looking up the window for Snap Layouts.
+- Wayland: closing to the tray now asks the desktop to minimise the window
+  and keeps its contents available for restore. Hiding it could leave an
+  empty rectangle on screen ([#68](https://github.com/bropines/glossa/issues/68)).
 
 ## [0.1.3] - 2026-11-29
 

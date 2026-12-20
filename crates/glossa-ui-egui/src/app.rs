@@ -140,6 +140,8 @@ pub struct GlossaApp {
     pub toasts: HashMap<egui::ViewportId, crate::toast::Toast>,
     /// The main window's visibility as we last set it.
     pub main_visible: bool,
+    /// Native Wayland windows cannot be hidden with winit's visibility command.
+    minimise_instead_of_hide: bool,
     /// macOS: shown in the Dock and Cmd+Tab (a full window is open).
     in_app_switcher: bool,
     /// When the system's light or dark mode was last looked at, and what the
@@ -210,7 +212,12 @@ impl GlossaApp {
 
         let events = engine.subscribe();
         let (tasks_tx, tasks) = mpsc::channel();
-        let start_visible = !launch.hidden;
+        let session = Session::detect();
+        // A Wayland session may still run an X11 window through XWayland.
+        // Only the native Wayland backend cannot report or set visibility.
+        let minimise_instead_of_hide =
+            session.is_wayland() && cc.winit_window().is_some_and(|w| w.is_visible().is_none());
+        let start_visible = !launch.hidden || minimise_instead_of_hide;
         if let Some(t) = &shell.tray {
             t.set_hotkeys_checked(cfg.hotkeys.enabled);
         }
@@ -230,7 +237,7 @@ impl GlossaApp {
             hotkey_errors: shell.hotkey_errors,
             clipboard: shell.clipboard,
             audio: shell.audio,
-            session: Session::detect(),
+            session,
             tray: shell.tray,
             mouse: Some(shell.mouse),
             mouse_icon: None,
@@ -263,6 +270,7 @@ impl GlossaApp {
             tasks,
             toasts: HashMap::new(),
             main_visible: start_visible,
+            minimise_instead_of_hide,
             in_app_switcher: false,
             mode_checked: None,
             started: false,
@@ -501,6 +509,12 @@ impl GlossaApp {
     }
 
     pub fn hide_main(&mut self) {
+        if self.minimise_instead_of_hide {
+            // The compositor can restore this surface at any time. Keep
+            // drawing its contents so it never presents an empty rectangle.
+            self.ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(true));
+            return;
+        }
         self.main_visible = false;
         // An error left open in it has been seen; kept, it would hold the
         // graphics loaded (see `maybe_unload`) for a window no one sees.
@@ -1131,7 +1145,9 @@ impl eframe::App for GlossaApp {
         self.follow_system_mode(ctx);
         if !self.started {
             self.started = true;
-            if !self.main_visible {
+            if self.launch.hidden && self.minimise_instead_of_hide {
+                self.hide_main();
+            } else if !self.main_visible {
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(false));
             }
             if let Some(text) = self.launch.popup_text.clone() {
@@ -1215,6 +1231,7 @@ impl eframe::App for GlossaApp {
             }
         }
         if self.main_visible
+            && !self.minimise_instead_of_hide
             && self.cfg.general.minimize_to_tray_on_minimize
             && self.tray.is_some()
             && ctx.input(|i| i.viewport().minimized).unwrap_or(false)

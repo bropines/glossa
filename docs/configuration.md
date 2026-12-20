@@ -132,8 +132,8 @@ installation) but nothing reads it yet.
 | `show_middle_pane` | bool | `true` | main window menu | Show the bar between the source and the translation. |
 | `show_services_pane` | bool | `true` | main window menu | Show the service tabs (with the `tabs` layout). |
 | `results_layout` | `"tabs"`, `"stacked"` | `"tabs"` | main window menu, *Show all services at once* | `tabs`: one service at a time, picked from the tab strip. `stacked`: every enabled service at once, one card each. |
-| `minimize_to_tray_on_minimize` | bool | `false` | main window menu | Minimising the main window hides it in the tray. |
-| `minimize_to_tray_on_close` | bool | `true` | main window menu | Closing the main window hides it in the tray instead of quitting (when there is a tray). |
+| `minimize_to_tray_on_minimize` | bool | `false` | main window menu | Minimising the main window hides it in the tray. Native Wayland windows stay minimised in the task switcher. |
+| `minimize_to_tray_on_close` | bool | `true` | main window menu | Closing the main window hides it in the tray instead of quitting (when there is a tray). On native Wayland, Glossa asks the desktop to minimise it. |
 | `startup_action` | `"show_window"`, `"minimize_to_tray"`, `"restore_previous"` | `"minimize_to_tray"` | main window menu, *On start-up* | What the program shows when it starts. `--hidden` overrides it. |
 | `show_tray_hint` | bool | `true` for a new configuration, `false` when the key is missing from an existing file | the note's *Got it* button; finishing the welcome guide also turns it off | While on, the main window opens at start with a note that Glossa lives in the tray (the menu bar on macOS) and which hotkey translates a selection. *Got it* turns it off. A file written before the note existed reads as off, so only a first run sees it. |
 | `show_welcome` | bool | `true` for a new configuration, `false` when the key is missing from an existing file | the welcome guide's *Finish* or *Skip*; *Options → Basics → Show the welcome guide* opens it again | Show the welcome guide at start: what Glossa is, its hotkeys, how to use it, and where to keep keys and data. |

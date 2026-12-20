@@ -231,6 +231,11 @@ Glossa then uses the clipboard.
 A click on the tray icon always opens the menu on Linux: indicators do
 not report clicks.
 
+On native Wayland the window toolkit cannot hide a window once it is on
+screen. When set to start hidden or close to the tray, Glossa asks the
+desktop to minimise the main window. Use the desktop's task switcher to
+restore it. The compositor decides whether to honour a minimise request.
+
 ## Network, proxy and certificate errors
 
 Messages such as "Unable to establish Internet connection", "No data
