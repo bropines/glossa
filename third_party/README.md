@@ -11,6 +11,13 @@ tag (the crate on crates.io comes without them); copy the new tag's when
 upgrading. Unchanged except for these fixes, marked `Glossa patch` in the
 source:
 
+- `src/native/epi_integration.rs`: respect an explicitly hidden root viewport
+  after the first paint. Showing it before processing `Visible(false)` flashed
+  the main window on Windows when a hotkey woke only the translation popup.
+  A later `Visible(true)` still opens the main window.
+- `src/native/{epi,glow,wgpu}_integration.rs`: create Windows popups without
+  a taskbar entry hidden until their size and position have been applied.
+  winit otherwise shows them at the system's default size before resizing.
 - `src/native/run.rs` / `src/native/event_loop_context.rs`: on Windows, eframe
   paints invisible windows directly from `check_redraw_requests`, outside the
   event-loop context. An immediate viewport opened during such a pass (the

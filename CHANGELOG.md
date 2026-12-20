@@ -7,6 +7,13 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: the translation popup opens at its own size without flashing a
+  large window or briefly showing the main window when waking from the tray.
+- Windows: opening the main window after a popup with the GPU renderer
+  could hang while looking up the window for Snap Layouts.
+
 ## [0.1.3] - 2026-11-29
 
 ### Fixed

@@ -11,19 +11,19 @@ use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, MapWindowPoints, HDC, HMONITOR, MONITORINFO,
 };
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcessId, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW,
+    EnumThreadWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetForegroundWindow, SetWindowLongPtrW,
     EVENT_SYSTEM_FOREGROUND, GUITHREADINFO, GWL_EXSTYLE, MONITORINFOF_PRIMARY, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WS_EX_NOACTIVATE,
 };
 
 struct TitleSearch {
-    pid: u32,
     title: Vec<u16>,
     found: Option<isize>,
 }
@@ -32,13 +32,7 @@ unsafe extern "system" fn visit_title(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // SAFETY: `lparam` is the `TitleSearch` passed by
     // `own_window_by_title`, alive for the whole enumeration.
     let search = unsafe { &mut *(lparam.0 as *mut TitleSearch) };
-    let mut pid = 0u32;
-    // SAFETY: EnumWindows hands us valid top-level window handles.
-    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    if pid != search.pid {
-        return BOOL(1);
-    }
-    // SAFETY: as above; the buffer is sized from the reported length.
+    // SAFETY: EnumThreadWindows hands us valid top-level window handles.
     let len = unsafe { GetWindowTextLengthW(hwnd) }.max(0) as usize;
     if len != search.title.len() {
         return BOOL(1);
@@ -54,15 +48,14 @@ unsafe extern "system" fn visit_title(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 pub fn own_window_by_title(title: &str) -> Option<isize> {
-    let mut search = TitleSearch {
-        // SAFETY: no preconditions.
-        pid: unsafe { GetCurrentProcessId() },
-        title: title.encode_utf16().collect(),
-        found: None,
+    // Reading another thread's window title sends it a synchronous message.
+    // GPU helpers can own windows without pumping messages. All our UI
+    // windows belong to the calling thread, including the hidden main one.
+    let mut search = TitleSearch { title: title.encode_utf16().collect(), found: None };
+    // SAFETY: the callback borrows search only during this enumeration.
+    let _ = unsafe {
+        EnumThreadWindows(GetCurrentThreadId(), Some(visit_title), LPARAM(&mut search as *mut TitleSearch as isize))
     };
-    // SAFETY: `visit_title` only uses `search` through the pointer while
-    // EnumWindows runs; it stops early (an "error" result) once found.
-    let _ = unsafe { EnumWindows(Some(visit_title), LPARAM(&mut search as *mut TitleSearch as isize)) };
     search.found
 }
 

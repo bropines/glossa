@@ -238,6 +238,13 @@ fn create_window_for_viewport(
         log::error!("Cannot create transparent window: the GL config does not support it");
     }
 
+    // Glossa patch: apply the popup geometry before showing it.
+    let defer_show = epi_integration::defer_popup_show(builder);
+    let window_attributes = if defer_show {
+        window_attributes.with_visible(false)
+    } else {
+        window_attributes
+    };
     let window = cfg_select! {
         target_os = "windows" => {
             if window_attributes.transparent() {
@@ -254,6 +261,9 @@ fn create_window_for_viewport(
         }
     };
     egui_winit::apply_viewport_builder_to_window(egui_ctx, &window, builder);
+    if defer_show {
+        window.set_visible(true);
+    }
 
     let mut viewport_info = ViewportInfo::default();
     egui_winit::update_viewport_info(&mut viewport_info, egui_ctx, &window, true);

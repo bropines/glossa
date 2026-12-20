@@ -168,8 +168,16 @@ fn create_winit_window(
         use winit::platform::windows::WindowAttributesExtWindows as _;
         attributes = attributes.with_no_redirection_bitmap(true);
     }
+    // Glossa patch: apply the popup geometry before showing it.
+    let defer_show = epi_integration::defer_popup_show(viewport_builder);
+    if defer_show {
+        attributes = attributes.with_visible(false);
+    }
     let window = event_loop.create_window(attributes)?;
     egui_winit::apply_viewport_builder_to_window(egui_ctx, &window, viewport_builder);
+    if defer_show {
+        window.set_visible(true);
+    }
     Ok(window)
 }
 

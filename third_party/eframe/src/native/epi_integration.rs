@@ -12,6 +12,13 @@ use egui_winit::{EventResponse, WindowSettings};
 
 use crate::epi;
 
+// Glossa patch: winit on Windows calls ShowWindow before applying the
+// requested size and position. Keep popups hidden through that initial
+// resize so they never appear at the system's default window size.
+pub fn defer_popup_show(builder: &ViewportBuilder) -> bool {
+    cfg!(windows) && builder.taskbar == Some(false) && builder.visible.unwrap_or(true)
+}
+
 #[cfg_attr(target_os = "ios", allow(dead_code, unused_variables, unused_mut))]
 pub fn viewport_builder(
     egui_zoom_factor: f32,
@@ -180,7 +187,7 @@ pub struct EpiIntegration {
     pub frame: epi::Frame,
     last_auto_save: Instant,
     pub beginning: Instant,
-    is_first_frame: bool,
+    show_on_first_frame: bool,
     pub egui_ctx: egui::Context,
 
     /// Input that we have received, but not yet given to egui,
@@ -291,7 +298,9 @@ impl EpiIntegration {
             beginning: Instant::now()
                 .checked_sub(web_time::Duration::from_secs_f64(egui_ctx.time()))
                 .unwrap_or_else(Instant::now),
-            is_first_frame: true,
+            // Glossa patch: a tray wake may only need a popup. Showing the
+            // root even briefly before Visible(false) runs steals focus.
+            show_on_first_frame: native_options.viewport.visible.unwrap_or(true),
             egui_ctx,
         }
     }
@@ -440,7 +449,7 @@ impl EpiIntegration {
 
     pub fn post_rendering(&mut self, window: &winit::window::Window) {
         profiling::function_scope!();
-        if core::mem::take(&mut self.is_first_frame) {
+        if core::mem::take(&mut self.show_on_first_frame) {
             if let Some(window_settings) = &self.restored_window_settings {
                 window_settings.before_first_show(window);
             }
