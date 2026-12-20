@@ -55,6 +55,7 @@ that exist in Russian.
 | page | what it covers |
 |---|---|
 | [Architecture](architecture.md) | The crates and how a translation flows through them, with a diagram. |
+| [Desktop roadmap](roadmap.md) | The GPUI popup experiment, OpenGL compatibility and screen translation ideas. |
 | [RFC: declarative modules](design/declarative-modules.md) | The proposal that module settings pages, actions, panels and the module editor grew from. For what was built, read the module pages above. |
 | [Module runtimes FAQ](design/runtimes-faq.md) | Is Python embedded? Is JavaScript? What embedding Python would take. |
 | [How the classic program behaved](research/classic-behaviour.md) | Clean-room notes on QTranslate's observed behaviour. |
