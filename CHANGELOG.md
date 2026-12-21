@@ -7,6 +7,8 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-21
+
 ### Added
 
 - Search settings by topic, shortcut action or service. Preview appearance
@@ -22,6 +24,8 @@ the notes of its GitHub release.
 
 ### Fixed
 
+- Preview text, icon and keyboard zoom, popup size limits, action buttons,
+  shading and borders before applying appearance changes.
 - Keep the language list visible above full-screen translations on GNOME.
   Fit the list beside short captures and return focus to the translation
   after choosing a language.
