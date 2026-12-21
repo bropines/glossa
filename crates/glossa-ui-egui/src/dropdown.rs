@@ -145,10 +145,6 @@ pub fn is_open(ctx: &Context, id: Id) -> bool {
     state(ctx, id).is_some()
 }
 
-pub fn separate_window(ctx: &Context, id: Id) -> bool {
-    state(ctx, id).is_some_and(|s| s.in_window == Some(false))
-}
-
 /// Whether the dropdown `id` is open with the pointer over it.
 pub fn is_hovered(ctx: &Context, id: Id) -> bool {
     state(ctx, id).is_some_and(|s| s.hovered)
@@ -379,6 +375,14 @@ fn show_window<R>(
     let zoom = ctx.zoom_factor();
     let desktop = window::desktop_scale(ppp / zoom.max(0.1)) * zoom;
     let to_px = |p: Pos2| (inner.min + p.to_vec2()) * desktop;
+    // If the list needs a separate window, keep it clear of the entire
+    // topmost picture, even when the toolbar is along the opposite edge.
+    let overlay = ctx.viewport_id() == crate::inplace::viewport_id();
+    let mut anchor = anchor;
+    if overlay {
+        anchor.min.y = 0.0;
+        anchor.max.y = inner.height();
+    }
     let (a0, a1) = (to_px(anchor.min), to_px(anchor.max));
     let anchor_px = glossa_core::ocr::Rect::new(a0.x, a0.y, a1.x - a0.x, a1.y - a0.y);
     // The list's window lives on the anchor's monitor, at that monitor's
@@ -390,6 +394,14 @@ fn show_window<R>(
         .map(|m| m.desktop_scale())
         .unwrap_or_else(|| window::desktop_scale(ppp / zoom.max(0.1)));
     let own_ppp = scale * zoom;
+    let max_height = if overlay {
+        // An oversized list asks the placement routine for the larger
+        // free side. A normal menu may overlap its anchor on a small screen.
+        let free = window::place_dropdown(anchor_px, (min_width * own_ppp, f32::MAX), monitors);
+        max_height.min(free.height / own_ppp - 12.0).max(60.0)
+    } else {
+        max_height
+    };
     let wanted = match st.content {
         Some(c) => vec2(c.x.max(min_width), c.y.min(max_height)),
         None => vec2(min_width.max(40.0), max_height),

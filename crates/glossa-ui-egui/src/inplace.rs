@@ -49,7 +49,7 @@ pub struct InPlace {
     target: LangId,
     pending: Option<translate::Pending>,
     picker_open: bool,
-    external_picker: bool,
+    refocus: bool,
     selection: selection::Selection,
     items: Vec<Item>,
     texture: Option<egui::TextureHandle>,
@@ -112,7 +112,7 @@ pub fn open(app: &mut GlossaApp, image: image::RgbaImage, region: GRect, outcome
         target,
         pending: None,
         picker_open: false,
-        external_picker: false,
+        refocus: false,
         selection: selection::Selection::default(),
         items,
         texture: None,
@@ -184,13 +184,7 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
         // Where a translucent window needs a translucent main window, ask
         // only when there is one: the picture covers the window anyway.
         .with_transparent(!glossa_platform::shell::SHELL.transparency_needs_alpha_root || app.transparent_root())
-        // On X11 Mutter can stack a focused topmost overlay above its own
-        // language window. Temporarily yield that level for a short region.
-        .with_window_level(if st.external_picker && app.session.display == glossa_platform::DisplayServer::X11 {
-            egui::WindowLevel::Normal
-        } else {
-            egui::WindowLevel::AlwaysOnTop
-        })
+        .with_window_level(egui::WindowLevel::AlwaysOnTop)
         .with_position(pos2(x, y))
         .with_inner_size(inner)
         .with_active(true);
@@ -240,10 +234,18 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
     if (escape && !menu) || close {
         return false;
     }
-    match focused {
-        Some(true) => st.focused = true,
-        Some(false) if st.focused && !menu => return false, // clicked elsewhere
-        _ => {}
+    if std::mem::take(&mut st.refocus) {
+        // A separate language window can own focus until the compositor
+        // removes it. Re-arm dismissal only after this picture regains focus.
+        st.focused = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    } else if !menu {
+        match focused {
+            Some(true) => st.focused = true,
+            Some(false) if st.focused => return false,
+            _ => {}
+        }
     }
     if space && !menu {
         st.show_original = !st.show_original;

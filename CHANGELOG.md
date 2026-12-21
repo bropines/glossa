@@ -22,8 +22,9 @@ the notes of its GitHub release.
 
 ### Fixed
 
-- Keep the language list visible above full-screen translations on GNOME
-  when there is room to draw it inside the overlay.
+- Keep the language list visible above full-screen translations on GNOME.
+  Fit the list beside short captures and return focus to the translation
+  after choosing a language.
 - On Windows, hide dropdown windows before releasing their drawing surfaces
   to avoid a white flash on dismissal.
 - Buttons, closed dropdowns and group headings now follow window transparency.

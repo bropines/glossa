@@ -29,7 +29,7 @@ pub(super) fn picker(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace) {
     const PICKER: &str = "in-place-target";
     let current = st.pending.as_ref().map_or(st.target, |p| p.target);
     let width = (ui.available_width() - 70.0).clamp(82.0, 155.0);
-    if let Some(target) = crate::widgets::lang_combo(
+    let picked = crate::widgets::lang_combo(
         ui,
         PICKER,
         current,
@@ -38,9 +38,12 @@ pub(super) fn picker(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace) {
         &app.t("lang.search"),
         &app.cfg.languages.disabled,
         width,
-    )
-    .filter(|&target| target != current)
-    {
+    );
+    if picked.is_some() {
+        st.refocus = true;
+        ui.ctx().request_repaint();
+    }
+    if let Some(target) = picked.filter(|&target| target != current) {
         st.pending = None;
         if target != st.target {
             match start(app, st, target) {
@@ -51,7 +54,6 @@ pub(super) fn picker(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace) {
     }
     let id = ui.make_persistent_id(("lang-combo", PICKER));
     st.picker_open = crate::dropdown::is_open(ui.ctx(), id);
-    st.external_picker = crate::dropdown::separate_window(ui.ctx(), id);
     if st.pending.is_some() {
         ui.add(egui::Spinner::new().size(14.0)).on_hover_text(app.t("msg.translating"));
     }
