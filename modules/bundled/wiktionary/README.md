@@ -4,8 +4,8 @@
 
 Definitions and examples from English Wiktionary, through the Wikimedia
 REST API (`/api/rest_v1/page/definition/`), a public and documented
-interface. The module identifies itself with an `Api-User-Agent` header,
-as Wikimedia asks.
+interface. The module identifies itself in both
+`User-Agent` and `Api-User-Agent` headers.
 
 - **Key or account:** none.
 - **What leaves your machine:** The word, in the address of a request to `en.wiktionary.org`.

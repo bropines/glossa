@@ -23,6 +23,8 @@ var API = "https://en.wiktionary.org/api/rest_v1/page/definition/";
 // Well under Glossa's own budget for a call (30 s), so a stalled service
 // fails with its name on the error instead of the call being abandoned.
 var TIMEOUT = 15000;
+// Identify the client to Wikimedia before the request reaches the API.
+var AGENT = "Glossa-Wiktionary/1.0.1 (https://github.com/bropines/glossa)";
 
 function text(html) {
   return String(html || "")
@@ -41,7 +43,7 @@ function text(html) {
 function fetchPage(host, title) {
   var r = host.fetch(API + encodeURIComponent(title.replace(/ /g, "_")), {
     timeout: TIMEOUT,
-    headers: { "Api-User-Agent": "Glossa (https://github.com/bropines/glossa)" }
+    headers: { "User-Agent": AGENT, "Api-User-Agent": AGENT }
   });
   if (r.status === 404) return null;
   if (r.status === 429) throw new ModuleError("rate_limited", "Wikimedia asks to slow down");

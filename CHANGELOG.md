@@ -9,6 +9,8 @@ the notes of its GitHub release.
 
 ### Changed
 
+- Wikipedia and Wiktionary now identify Glossa in the HTTP User-Agent
+  so Wikimedia can recognise the client when applying request limits.
 - Removed the bundled ModernMT translator because its public form refuses
   translation requests. [ModernMT is retiring](https://www.modernmt.com/).
   Select Lara in Services to use its successor. Glossa does not redirect

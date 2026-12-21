@@ -302,6 +302,7 @@ fn wikipedia_reads_the_summary_from_the_source_languages_wikipedia() {
         )
         .on(Method::Get, "https://en.wikipedia.org/", 404, r#"{"status":404}"#);
     let a = look_up("wikipedia", &http, "Lampe", "de", "ru").unwrap();
+    assert!(header(&http.requests()[0], "User-Agent").unwrap().starts_with("Glossa-Wikipedia/"));
     assert_eq!(a.headword, "Lampe");
     assert_eq!(a.explanations[0].part_of_speech, "Lichtquelle");
     assert_eq!(a.explanations[0].definitions, ["Eine Lampe ist eine Lichtquelle.", "Sie leuchtet."]);
@@ -494,6 +495,7 @@ fn wiktionary_shows_the_source_language_section() {
                 "de":[{"partOfSpeech":"Noun","language":"German","definitions":[{"definition":"lamb (in some dialects)"}]}]}"#,
         );
     let a = look_up("wiktionary", &http, "Lamp", "en", "ru").unwrap();
+    assert!(header(&http.requests()[0], "User-Agent").unwrap().starts_with("Glossa-Wiktionary/"));
     assert_eq!(a.headword, "lamp", "the lower-case page answered");
     assert_eq!(a.explanations.len(), 1, "only the English section");
     assert_eq!(a.explanations[0].part_of_speech, "noun");
