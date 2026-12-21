@@ -12,8 +12,11 @@ interface language. Press **Enter** to open the first result or **Esc** to
 clear the query. Use *Back to results* to try a different match.
 
 In a narrow window the page list moves to a menu above the settings.
-The Appearance preview shows the draft theme and popup together
-with the controls below. Hide it to make more room for the controls.
+The Appearance preview follows the draft theme, text and icon zoom, keyboard
+size and popup controls. The number beside the sample keys shows the popup
+width range and height limit in logical pixels, or the fixed size with
+automatic sizing off. The miniature fits the available space. Hide it to
+make more room for the controls.
 
 ## Where the files are
 

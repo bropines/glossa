@@ -466,13 +466,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
     }
     st.hovered = hovered_now;
 
-    // The theme's fill (already translucent over a backdrop, and thinned by
-    // the backdrop opacity) at the popup's own opacity.
-    let back = crate::style::from32(look.popup_back);
-    let back = back.with_alpha((back.a as f32 * look.popup_opacity).round() as u8);
-    // Without a real blur behind it, a translucent popup can be shaded
-    // toward black so its text stays readable.
-    let fill = crate::style::c(cfg.shaded(back, app.popup_blurred));
+    let fill = look.popup_fill(&cfg, app.popup_blurred);
     let border = if cfg.show_border { look.popup_frame_width.max(0.0) } else { 0.0 };
     // Rounded as the theme rounds overlays where the window's corners can
     // be see-through: a translucent window with no backdrop (a backdrop

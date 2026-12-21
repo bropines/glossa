@@ -2127,6 +2127,9 @@ fn languages(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
 fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     let look = app.look.clone();
     let d = &mut st.draft;
+    // The pinned preview is painted before the controls. Refresh it once
+    // even if the last input was a click and the pointer stays still.
+    let before = d.appearance.clone();
     group(ui, &look, &app.t("options.view.theme"), |ui| {
         ui.checkbox(&mut d.appearance.custom_frame, app.t("options.appearance.window_style"));
         // Light and dark themes for a system that switches, or one theme.
@@ -2354,8 +2357,12 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
         ui.label(RichText::new(app.t("options.appearance.unload_hint")).small().color(look.weak_text()));
     });
     group(ui, &look, &app.t("options.extra.reader"), |ui| {
-        crate::settings_extra::reader(app, ui, &look, &mut st.draft.appearance.reader);
+        let draft_look = crate::style::Look::new(theme, &st.draft);
+        crate::settings_extra::reader(app, ui, &draft_look, &mut st.draft.appearance.reader);
     });
+    if before != st.draft.appearance {
+        ui.ctx().request_repaint();
+    }
 }
 
 fn exceptions(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {

@@ -543,6 +543,22 @@ impl Colors {
     }
 }
 
+/// A short row fits beside the window preview even at the largest zoom.
+pub fn preview(p: &Painter, area: Rect, look: &Look, scale: f32) {
+    let colors = Colors::new(look);
+    let unit =
+        (UNIT * 0.55 * scale.sqrt()).min(area.height() / (1.0 + 2.0 * CASE)).min(area.width() / (3.0 + 2.0 * CASE));
+    let board = Rect::from_center_size(area.center(), vec2(3.0 + 2.0 * CASE, 1.0 + 2.0 * CASE) * unit);
+    paint_case(p, board, unit, &colors);
+    for (i, key) in ["A", "S", "D"].into_iter().enumerate() {
+        let slot = Rect::from_min_size(board.min + vec2(CASE + i as f32, CASE) * unit, Vec2::splat(unit));
+        let cap = Cap { pressed: false, hovered: false, lit: i == 1, modifier: false };
+        paint_key(p, slot, unit, &colors, &cap, |p, face, color| {
+            p.text(face.center(), Align2::CENTER_CENTER, key, FontId::proportional(unit * 0.43), color);
+        });
+    }
+}
+
 fn paint_case(painter: &Painter, board: Rect, unit: f32, colors: &Colors) {
     let radius = 0.22 * unit;
     let shadow = egui::epaint::Shadow {

@@ -298,6 +298,13 @@ impl Look {
         ctx.set_zoom_factor(ui_scale.clamp(0.5, 3.0));
     }
 
+    /// Apply the theme opacity before shading, just as on the live popup.
+    pub fn popup_fill(&self, cfg: &glossa_core::config::PopupConfig, blurred: bool) -> Color32 {
+        let back = from32(self.popup_back);
+        let back = back.with_alpha((back.a as f32 * self.popup_opacity).round() as u8);
+        c(cfg.shaded(back, blurred))
+    }
+
     /// The font for the text areas: the source and translation panes, the
     /// popup's text, the OCR result. Follows the text zoom.
     pub fn text_font(&self) -> egui::FontId {

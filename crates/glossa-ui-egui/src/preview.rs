@@ -4,7 +4,7 @@
 //! desktop so see-through and blurred windows show as such. It follows the
 //! draft, so a change shows before Apply.
 
-use egui::{pos2, vec2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind};
+use egui::{pos2, vec2, Color32, CornerRadius, FontId, Rect, Sense, Shape, Stroke, StrokeKind};
 use glossa_core::config::Backdrop;
 use glossa_core::theme::WidgetState;
 use glossa_platform::shell::SHELL;
@@ -19,18 +19,64 @@ pub fn show(ui: &mut egui::Ui, look: &Look, cfg: &glossa_core::Config, height: f
     let p = ui.painter_at(rect);
     desktop(&p, rect);
 
-    let scale = cfg.appearance.ui_scale.clamp(0.75, 1.5);
-    // The main window on the left, the popup over its lower right.
-    let main_w = (rect.width() * 0.62).min(420.0 * scale).max(220.0);
-    let main_h = (rect.height() - 24.0).min(250.0 * scale);
-    let main = Rect::from_min_size(rect.min + vec2(18.0, (rect.height() - main_h) / 2.0), vec2(main_w, main_h));
-    main_window(&p, look, cfg, main, scale, labels);
+    let a = &cfg.appearance;
+    let scale = a.ui_scale.clamp(0.75, 2.0);
+    // Keep the entire layout visible. Scale type and icons independently
+    // of the frame so larger settings still change a constrained preview.
+    let s = scale.min((height - 24.0) / 150.0);
+    let main_w = (width * 0.56).min(410.0 * scale);
+    let main_h = (height - 24.0).min(190.0 * scale);
+    let main = Rect::from_min_size(rect.min + vec2(12.0, (height - main_h) / 2.0), vec2(main_w, main_h));
+    main_window(&p.with_clip_rect(main.expand(5.0)), look, cfg, main, s, labels);
 
-    let pop_w = (main_w * 0.62).max(170.0);
-    let pop_h = 86.0 * scale;
-    let pop_x = (main.right() - pop_w * 0.35).min(rect.right() - pop_w - 14.0);
-    let popup_rect = Rect::from_min_size(pos2(pop_x, main.bottom() - pop_h + 6.0), vec2(pop_w, pop_h));
+    let popup_cfg = &a.popup;
+    let right = rect.right() - 12.0;
+    let available = (right - main.right() - 8.0).max(64.0);
+    let top = Rect::from_min_size(pos2(right - available, rect.top() + 6.0), vec2(available, height * 0.39));
+    let keys = Rect::from_min_size(top.min, vec2(top.width() * 0.49, top.height()));
+    crate::keyboard::preview(&p, keys, look, a.keyboard_scale);
+    // A short sample need not reach either limit when auto-sizing is on.
+    // Always show the actual constraints, including values too large to draw.
+    let limits = if popup_cfg.auto_size {
+        format!("{:.0}–{:.0} x {:.0}", popup_cfg.min_width, popup_cfg.max_width, popup_cfg.max_height)
+    } else {
+        format!("{:.0} x {:.0}", popup_cfg.max_width, popup_cfg.max_height)
+    };
+    let badge = Rect::from_min_max(pos2(keys.right() + 4.0, top.center().y - 12.0), pos2(right, top.center().y + 12.0));
+    p.rect_filled(badge, 5, look.window_back().to_opaque());
+    p.with_clip_rect(badge).text(
+        badge.center(),
+        egui::Align2::CENTER_CENTER,
+        limits,
+        FontId::proportional(11.0),
+        look.text(),
+    );
+
+    let max_w = (width * 0.58).max(170.0);
+    let nominal = if popup_cfg.auto_size {
+        let sample_width = p.layout_no_wrap(labels.translation.clone(), look.text_font(), look.popup_text).size().x;
+        (sample_width + 48.0).max(popup_cfg.min_width).min(popup_cfg.max_width)
+    } else {
+        popup_cfg.max_width
+    };
+    let pop_w = (nominal * 0.84 * scale).clamp(170.0, max_w);
+    let max_h = (rect.bottom() - top.bottom() - 16.0).max(48.0);
+    let pop_h = if popup_cfg.auto_size {
+        (48.0 + look.text_font().size * 1.8).min(popup_cfg.max_height * 0.76)
+    } else {
+        popup_cfg.max_height * 0.76
+    };
+    let size = vec2(pop_w, (pop_h * scale).clamp(48.0, max_h));
+    let popup_rect = Rect::from_min_size(pos2(right, rect.bottom() - 8.0) - size, size);
     popup(&p, look, cfg, popup_rect, scale, labels);
+}
+
+fn sample_text(p: &egui::Painter, rect: Rect, text: &str, size: f32, color: Color32) {
+    if !rect.is_positive() {
+        return;
+    }
+    let galley = p.layout(text.to_owned(), FontId::proportional(size), color, rect.width());
+    p.with_clip_rect(rect).galley(rect.min, galley, color);
 }
 
 /// The texts the preview shows, in the interface language.
@@ -119,10 +165,16 @@ fn main_window(p: &egui::Painter, look: &Look, cfg: &glossa_core::Config, r: Rec
     }
 
     // Toolbar icons on the right.
-    let icon_y = bar.bottom() + 10.0 * s;
+    let icon_size = (10.0 * look.icon_scale * cfg.appearance.ui_scale).min(24.0 * s);
+    let icon_y = bar.bottom() + icon_size * 0.5 + 2.0 * s;
     for (i, icon) in [Icon::Menu, Icon::Gear, Icon::Keyboard, Icon::Dictionary, Icon::History].iter().enumerate() {
-        let c0 = pos2(r.right() - pad - 6.0 * s - i as f32 * 18.0 * s, icon_y);
-        icons::paint(p, Rect::from_center_size(c0, vec2(11.0 * s, 11.0 * s)), *icon, look.icon(WidgetState::Normal));
+        let c0 = pos2(r.right() - pad - icon_size * 0.5 - i as f32 * (icon_size + 5.0 * s), icon_y);
+        icons::paint(
+            p,
+            Rect::from_center_size(c0, egui::Vec2::splat(icon_size)),
+            *icon,
+            look.icon(WidgetState::Normal),
+        );
     }
 
     let inner_l = r.left() + pad;
@@ -140,12 +192,18 @@ fn main_window(p: &egui::Painter, look: &Look, cfg: &glossa_core::Config, r: Rec
     // Source pane, direction bar, translation pane, service tabs.
     let tabs_h = 16.0 * s;
     let dir_h = 20.0 * s;
-    let top = icon_y + 10.0 * s;
+    let top = icon_y + icon_size * 0.5 + 3.0 * s;
     let bottom = r.bottom() - pad - tabs_h - 4.0 * s;
     let pane_h = ((bottom - top) - dir_h - 12.0 * s) / 2.0;
     let src = Rect::from_min_max(pos2(inner_l, top), pos2(inner_r, top + pane_h));
     field(src);
-    p.text(src.min + vec2(6.0 * s, 5.0 * s), egui::Align2::LEFT_TOP, &labels.source, font(10.5), text);
+    sample_text(
+        p,
+        src.shrink2(vec2(5.0, 2.0)),
+        &labels.source,
+        look.text_font().size * cfg.appearance.ui_scale * 0.73,
+        text,
+    );
 
     let dir = Rect::from_min_size(pos2(inner_l, src.bottom() + 6.0 * s), vec2(inner_r - inner_l, dir_h));
     let button = t.button.get(WidgetState::Normal);
@@ -160,7 +218,13 @@ fn main_window(p: &egui::Painter, look: &Look, cfg: &glossa_core::Config, r: Rec
             Stroke::new(1.0, c(button.border)),
             StrokeKind::Inside,
         );
-        p.text(cr.left_center() + vec2(6.0 * s, 0.0), egui::Align2::LEFT_CENTER, *label, font(9.5), c(button.text));
+        p.with_clip_rect(cr.shrink2(vec2(12.0 * s, 0.0)).translate(vec2(-8.0 * s, 0.0))).text(
+            cr.left_center() + vec2(6.0 * s, 0.0),
+            egui::Align2::LEFT_CENTER,
+            *label,
+            font(9.5),
+            c(button.text),
+        );
         let a = cr.right_center() - vec2(8.0 * s, 1.0 * s);
         p.add(Shape::convex_polygon(
             vec![a + vec2(-3.0 * s, -2.0 * s), a + vec2(3.0 * s, -2.0 * s), a + vec2(0.0, 2.0 * s)],
@@ -175,7 +239,13 @@ fn main_window(p: &egui::Painter, look: &Look, cfg: &glossa_core::Config, r: Rec
 
     let out = Rect::from_min_max(pos2(inner_l, dir.bottom() + 6.0 * s), pos2(inner_r, bottom));
     field(out);
-    p.text(out.min + vec2(6.0 * s, 5.0 * s), egui::Align2::LEFT_TOP, &labels.translation, font(10.5), text);
+    sample_text(
+        p,
+        out.shrink2(vec2(5.0, 2.0)),
+        &labels.translation,
+        look.text_font().size * cfg.appearance.ui_scale * 0.73,
+        text,
+    );
 
     let tabs_top = r.bottom() - pad - tabs_h;
     let tab_w = ((inner_r - inner_l) - 3.0 * 4.0 * s) / 4.0;
@@ -197,29 +267,135 @@ fn main_window(p: &egui::Painter, look: &Look, cfg: &glossa_core::Config, r: Rec
 fn popup(p: &egui::Painter, look: &Look, cfg: &glossa_core::Config, r: Rect, s: f32, labels: &Labels) {
     let t = &look.theme;
     let radius = CornerRadius::same((8.0 * s) as u8);
-    let alpha = look.popup_opacity;
+    let popup = &cfg.appearance.popup;
     p.rect_filled(r.translate(vec2(0.0, 4.0)).expand(2.0), radius, Color32::from_black_alpha(80));
     frost(p, r, radius, look.popup_backdrop, t.dark);
-    let back = look.popup_back.gamma_multiply(alpha);
-    let frame = if cfg.appearance.popup.show_border {
-        Stroke::new(look.popup_frame_width.max(1.0), look.popup_frame)
-    } else {
-        Stroke::NONE
-    };
-    p.rect(r, radius, back, frame, StrokeKind::Inside);
-    let pad = 8.0 * s;
-    let font = |size: f32| FontId::proportional(size * s);
-    let header_y = r.top() + 12.0 * s;
-    p.text(pos2(r.left() + pad, header_y), egui::Align2::LEFT_CENTER, &labels.popup_title, font(9.0), look.weak_text());
-    for (i, icon) in [Icon::Close, Icon::Pin, Icon::Copy, Icon::Listen].iter().enumerate() {
-        let c0 = pos2(r.right() - pad - 4.0 * s - i as f32 * 15.0 * s, header_y);
-        icons::paint(p, Rect::from_center_size(c0, vec2(9.0 * s, 9.0 * s)), *icon, look.icon(WidgetState::Normal));
+    let back = look.popup_fill(popup, look.popup_backdrop.is_some());
+    let border = if popup.show_border { look.popup_frame_width } else { 0.0 };
+    p.rect(r, radius, back, Stroke::new(border, look.popup_frame), StrokeKind::Inside);
+    let body = r.shrink(border + 4.0);
+    let p = &p.with_clip_rect(body);
+    let buttons = [
+        (true, Icon::Star),
+        (popup.icons.dictionary, Icon::Dictionary),
+        (popup.icons.listen, Icon::Listen),
+        (popup.icons.copy, Icon::Copy),
+        (popup.icons.replace, Icon::Replace),
+        (true, Icon::Pin),
+        (true, Icon::Close),
+    ];
+    let count = 1 + buttons.iter().filter(|(on, _)| *on).count();
+    let step =
+        (14.0 * s * look.icon_scale * popup.icon_scale).min(body.width() / count as f32).min(body.height() * 0.5);
+    let y = body.top() + step * 0.5;
+    let start = body.right() - step * count as f32;
+    let title = Rect::from_min_max(body.min, pos2(start - 3.0, body.top() + step));
+    if title.is_positive() {
+        let color = look.popup_text.gamma_multiply(0.8);
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(labels.popup_title.clone(), FontId::proportional(9.0 * s), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(title.width());
+        let galley = p.layout_job(job);
+        let pos = title.left_center() - vec2(0.0, galley.size().y * 0.5);
+        p.with_clip_rect(title).galley(pos, galley, color);
     }
-    let line_y = header_y + 10.0 * s;
-    p.line_segment(
-        [pos2(r.left() + pad, line_y), pos2(r.right() - pad, line_y)],
-        Stroke::new(1.0, c(t.window.group_box)),
+    p.text(
+        pos2(start + step * 0.5, y),
+        egui::Align2::CENTER_CENTER,
+        "Aa",
+        FontId::proportional(step * 0.55),
+        look.popup_text,
     );
-    let text_pos: Pos2 = pos2(r.left() + pad, line_y + 8.0 * s);
-    p.text(text_pos, egui::Align2::LEFT_TOP, &labels.translation, font(11.5), look.popup_text);
+    for (i, (_, icon)) in buttons.into_iter().filter(|(on, _)| *on).enumerate() {
+        let center = pos2(start + (i as f32 + 1.5) * step, y);
+        icons::paint(
+            p,
+            Rect::from_center_size(center, egui::Vec2::splat(step * 0.68)),
+            icon,
+            look.icon(WidgetState::Normal),
+        );
+    }
+    let line = body.top() + step + 1.0;
+    p.line_segment([pos2(body.left(), line), pos2(body.right(), line)], Stroke::new(1.0, c(t.window.group_box)));
+    sample_text(
+        p,
+        Rect::from_min_max(pos2(body.left() + 2.0, line + 3.0), body.max),
+        &labels.translation,
+        look.text_font().size * s * 0.78,
+        look.popup_text,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glossa_core::{
+        theme::{builtin::*, Theme},
+        Config,
+    };
+
+    fn render(cfg: &Config, theme: Theme) -> Vec<egui::epaint::ClippedShape> {
+        let look = Look::new(theme, cfg);
+        let labels = Labels {
+            source: "Hello!".into(),
+            translation: "Привет!".into(),
+            from: "English".into(),
+            to: "Русский".into(),
+            translate: "Translate".into(),
+            popup_title: "English to Russian".into(),
+        };
+        let ctx = egui::Context::default();
+        let mut frame = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(460.0);
+            show(ui, &look, cfg, 164.0, &labels);
+        });
+        frame.textures_delta.clear();
+        frame.shapes
+    }
+
+    #[test]
+    fn draft_controls_change_the_painted_sample() {
+        let mut cfg = Config::default();
+        cfg.appearance.popup.backdrop = Backdrop::None;
+        let baseline = render(&cfg, fluent_dark());
+        let changes: [fn(&mut glossa_core::config::Appearance); 11] = [
+            |a| a.text_scale = 1.75,
+            |a| a.text_size = 24.0,
+            |a| a.ui_scale = 1.35,
+            |a| a.icon_scale = 2.0,
+            |a| a.keyboard_scale = 1.5,
+            |a| a.popup.icon_scale = 1.5,
+            |a| a.popup.icons.copy = !a.popup.icons.copy,
+            |a| a.popup.shade = 70,
+            |a| a.popup.max_height = 80.0,
+            |a| a.popup.auto_size = false,
+            |a| a.popup.frame_thickness = 0.0,
+        ];
+        for (i, change) in changes.into_iter().enumerate() {
+            let mut draft = cfg.clone();
+            change(&mut draft.appearance);
+            assert!(render(&draft, fluent_dark()) != baseline, "control {i}");
+        }
+    }
+
+    #[test]
+    fn large_controls_fit_a_short_preview_in_each_theme_family() {
+        let classic = Theme::from_classic_value(&serde_json::json!({
+            "Window": {"Normal": {"Back": "20", "Text": "bb"}}
+        }))
+        .unwrap();
+        let mut cfg = Config::default();
+        cfg.appearance.text_scale = 4.0;
+        cfg.appearance.ui_scale = 2.0;
+        cfg.appearance.icon_scale = 2.5;
+        cfg.appearance.keyboard_scale = 3.0;
+        cfg.appearance.popup.icon_scale = 2.5;
+        cfg.appearance.popup.frame_thickness = 8.0;
+        cfg.appearance.popup.max_height = 80.0;
+        for theme in [glossa_dark(), glossa_light(), fluent_dark(), fluent_light(), mac_dark(), mac_light(), classic] {
+            let shapes = render(&cfg, theme);
+            assert!(shapes.len() > 30);
+            assert!(shapes.iter().all(|s| s.clip_rect.is_positive()));
+        }
+    }
 }
