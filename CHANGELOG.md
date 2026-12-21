@@ -9,6 +9,8 @@ the notes of its GitHub release.
 
 ### Fixed
 
+- When Wayland cannot read PRIMARY, wait for the shortcut release before
+  asking the portal to copy, so held modifiers interfere less often.
 - On KDE X11, ignore stale clipboard text that Klipper puts back into
   PRIMARY when a selection is cleared. Explicit clipboard actions and
   `advanced.clipboard_as_selection` remain available.

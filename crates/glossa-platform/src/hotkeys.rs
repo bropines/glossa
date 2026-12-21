@@ -625,11 +625,17 @@ mod portal_backend {
         async_io::block_on(async {
             while let Some(message) = stream.next().await {
                 let Ok(message) = message else { continue };
-                let Some((session, id)) = portal::activation(&message) else { continue };
+                let Some((session, id, pressed)) = portal::activation(&message) else { continue };
                 if lock(&current).as_deref() != Some(session.as_str()) {
                     continue;
                 }
                 let Some(action) = Action::from_id(&id) else { continue };
+                if action.needs_selection() {
+                    crate::selection::shortcut_state(action, pressed);
+                }
+                if !pressed {
+                    continue;
+                }
                 if events.send(action).is_err() {
                     break;
                 }

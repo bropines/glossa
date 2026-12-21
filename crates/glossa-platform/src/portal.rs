@@ -535,12 +535,11 @@ mod imp {
             }
         }
 
-        /// The stream of `Activated` signals from the GlobalShortcuts portal.
+        /// The stream of shortcut press and release signals from the GlobalShortcuts portal.
         pub async fn activations(&self) -> Result<MessageStream, PortalError> {
             let rule = MatchRule::builder()
                 .msg_type(MessageType::Signal)
                 .interface(GLOBAL_SHORTCUTS)
-                .and_then(|r| r.member("Activated"))
                 .and_then(|r| r.path(PATH))
                 .map_err(failed)?
                 .build();
@@ -793,12 +792,16 @@ mod imp {
         assert!(!has_trigger(&want, &[("other".into(), "Ctrl+Q".into())]));
     }
 
-    /// An `Activated(o session_handle, s shortcut_id, t timestamp, a{sv} options)`
-    /// signal's session and shortcut id.
-    pub(crate) fn activation(message: &zbus::Message) -> Option<(String, String)> {
+    /// Only shortcut signals carry a session, an action and a pressed state.
+    pub(crate) fn activation(message: &zbus::Message) -> Option<(String, String, bool)> {
+        let pressed = match message.header().member()?.as_str() {
+            "Activated" => true,
+            "Deactivated" => false,
+            _ => return None,
+        };
         let (session, id, _ts, _opts): (OwnedObjectPath, String, u64, HashMap<String, OwnedValue>) =
             message.body().deserialize().ok()?;
-        Some((session.as_str().to_owned(), id))
+        Some((session.as_str().to_owned(), id, pressed))
     }
 
     pub fn probe() -> PortalSupport {
@@ -1376,7 +1379,15 @@ mod imp {
                 .unwrap()
                 .build(&(&session, "show_popup", 1234u64, opts))
                 .unwrap();
-            assert_eq!(activation(&msg), Some((session.to_string(), "show_popup".to_owned())));
+            assert_eq!(activation(&msg), Some((session.to_string(), "show_popup".to_owned(), true)));
+            for (name, expected) in [("Deactivated", Some(false)), ("ShortcutsChanged", None)] {
+                let opts: HashMap<&str, Value<'_>> = HashMap::new();
+                let msg = zbus::Message::signal(PATH, GLOBAL_SHORTCUTS, name)
+                    .unwrap()
+                    .build(&(&session, "show_popup", 1234u64, opts))
+                    .unwrap();
+                assert_eq!(activation(&msg).map(|(_, _, pressed)| pressed), expected);
+            }
 
             let mut props: HashMap<&str, Value<'_>> = HashMap::new();
             props.insert("description", Value::from("Translate selection"));

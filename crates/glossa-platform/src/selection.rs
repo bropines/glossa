@@ -216,6 +216,32 @@ fn unix_capture(opts: &CaptureOptions) -> Result<Option<String>> {
     }
 }
 
+// Only the synthetic copy path needs the release. PRIMARY should be read
+// immediately, before the user changes the selection.
+#[cfg(not(any(windows, target_os = "macos")))]
+static SHORTCUT: std::sync::Mutex<Option<(glossa_core::Action, Instant, bool)>> = std::sync::Mutex::new(None);
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) fn shortcut_state(action: glossa_core::Action, pressed: bool) {
+    let mut last = SHORTCUT.lock().unwrap_or_else(|e| e.into_inner());
+    if pressed || last.is_some_and(|(key, _, _)| key == action) {
+        *last = Some((action, Instant::now(), pressed));
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn wait_for_release() {
+    // Some portals omit Deactivated. Bound the wait and allow time for
+    // modifier key-ups that follow the main key on GNOME.
+    let deadline = Instant::now() + Duration::from_millis(750);
+    wait_until(deadline, || {
+        SHORTCUT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none_or(|(_, at, pressed)| at.elapsed() >= Duration::from_millis(if pressed { 750 } else { 100 }))
+    });
+}
+
 /// Copy the selection with Ctrl+C sent through the RemoteDesktop portal and
 /// read it from the clipboard, putting back what was there. An error means
 /// the portal could not send the keys (nothing was changed then).
@@ -223,7 +249,7 @@ fn unix_capture(opts: &CaptureOptions) -> Result<Option<String>> {
 fn wayland_copy(cb: &mut crate::clipboard::Clipboard, opts: &CaptureOptions) -> Result<Option<String>> {
     // Give the user time to release the shortcut's Shift key. On Wayland we
     // cannot query physical modifiers, and GTK treats Ctrl+Shift+C differently.
-    std::thread::sleep(Duration::from_millis(150));
+    wait_for_release();
     let snapshot = cb.snapshot();
     let before = cb.get_text();
     crate::input::send_copy(opts.copy_action)?;
