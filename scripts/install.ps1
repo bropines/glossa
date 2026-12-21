@@ -3,6 +3,16 @@
 [CmdletBinding()]
 param([string] $SourceDir, [string] $PortableDir, [switch] $VerifyOnly)
 $ErrorActionPreference = 'Stop'
+function Assert-GlossaUpgrade([string] $InstalledVersion, [version] $ReleaseVersion) {
+    # SHA256SUMS selects stable releases only. A preview of the same
+    # numeric version can always upgrade to that release.
+    $current = $null
+    $numeric = ($InstalledVersion -split '[-+]', 2)[0]
+    if (![version]::TryParse($numeric, [ref]$current)) {
+        throw "Cannot compare installed Glossa version '$InstalledVersion'. Check the installation before upgrading."
+    }
+    if ($current -gt $ReleaseVersion) { throw "Glossa $InstalledVersion is newer than $ReleaseVersion" }
+}
 $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 $target = switch ($arch) {
     'ARM64' { 'arm64' }
@@ -49,7 +59,7 @@ try {
             $installed = $base.OpenSubKey($key)
             if ($installed) {
                 $old = $installed.GetValue('DisplayVersion')
-                if (!$VerifyOnly -and $old -and [version]$old -gt [version]$version) { throw "Glossa $old is newer than $version" }
+                if (!$VerifyOnly -and $old) { Assert-GlossaUpgrade $old $version }
                 if ($hive -eq 'LocalMachine') { $scope = '/ALLUSERS' }
                 break
             }

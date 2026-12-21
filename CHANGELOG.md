@@ -7,6 +7,11 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Windows one-command installer now accepts installed preview versions
+  such as `0.1.4-preview.1` when upgrading to a stable release.
+
 ## [0.1.5] - 2026-12-21
 
 ### Added
