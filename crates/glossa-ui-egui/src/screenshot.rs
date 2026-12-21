@@ -88,6 +88,7 @@ pub fn flow(app: &mut GlossaApp, ctx: &egui::Context, what: &str, path: &Path) {
         Instant::now()
     });
     let Some(target) = viewport(what) else { return };
+    let target = if target == ViewportId::ROOT { app.main_id() } else { target };
     let frames = FRAMES.fetch_add(1, Ordering::SeqCst);
     // `GLOSSA_SCREENSHOT_SWITCH=ru`: change the interface language once the
     // window is up, the way Options does, so the picture shows whether

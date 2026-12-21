@@ -57,15 +57,15 @@ The same dependency graph in text:
 | `glossa-module-test` | The module test harness behind `glossa-cli module test`: manifest and file checks, fixtures with recorded HTTP, result-shape checks. Loads modules through `glossa-modules`' registry. |
 | `glossa-cli` | The command line (binary `glossa-cli`). |
 
-`third_party/eframe` is eframe 0.37 with one fix; see
+`third_party/eframe` is eframe 0.37 with local fixes; see
 [../third_party/README.md](../third_party/README.md).
 
 ## Where the systems differ
 
 The interface is one program for every system; what sets Windows, macOS
 and Linux apart is kept out of it. (Windows is used daily, macOS is in
-early testing, and the Linux code passes the automated tests but has not
-been tried on a real Linux desktop yet.)
+early testing, and X11 and Wayland have been tested in virtual machines, with
+physical Linux desktops still to check.)
 
 
 - **`glossa_platform::shell::SHELL`** says how this system's windows behave,
@@ -92,6 +92,12 @@ What remains behind `cfg` in `glossa-ui-egui` is either platform API with
 no common shape (the tray icon's look, font files) or a feature only one
 system has (Windows OCR and OneOCR, Apple Vision, the macOS permissions
 page).
+
+On native Wayland the eframe root drives the event loop without presenting
+a buffer. The main window and popup are immediate viewports. Closing to
+the tray drops the main surface, so the next request can recreate it even
+when the compositor cannot restore a minimised window. On X11 (including
+XWayland), Windows and macOS the main window remains the root.
 
 ## How a translation flows
 
@@ -211,3 +217,18 @@ Unit tests sit next to the code (`cargo test --workspace`). Network-facing
 code is tested against `glossa_net::mock::MockHttp`; live tests against real
 services are `#[ignore]`d and run on request. Build and test in WSL; see
 [../AGENTS.md](../AGENTS.md).
+
+Build both `glossa` and `glossa-cli` in the same folder for screenshot
+tests. The CLI approves the offline fixture in each disposable profile.
+To test Linux without opening windows on your desktop, use Xvfb for X11
+and a private headless Weston compositor for native Wayland.
+
+```sh
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_SESSION_TYPE=x11 xvfb-run -a bash scripts/screenshot-smoke.sh path/to/glossa
+bash scripts/wayland-smoke.sh path/to/glossa
+```
+
+The Wayland check opens the main window, then starts a fresh process
+hidden and opens a popup. The Linux smoke test rejects a popup still clipped at its initial
+60-pixel height. Run both commands inside the Linux test guest with its
+display packages installed.

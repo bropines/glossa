@@ -878,7 +878,7 @@ impl GlowWinitRunning<'_> {
         let has_many_viewports = self.glutin.borrow().viewports.len() > 1;
         let clear_before_update = !has_many_viewports; // HACK: for some reason, an early clear doesn't "take" on Mac with multiple viewports.
 
-        if is_visible && clear_before_update {
+        if is_visible && clear_before_update && (viewport_id != ViewportId::ROOT || self.app.present_root()) {
             // clear before we call update, so users can paint between clear-color and egui windows:
 
             let mut glutin = self.glutin.borrow_mut();
@@ -945,7 +945,13 @@ impl GlowWinitRunning<'_> {
             pixels_per_point,
             viewport_output,
         } = full_output;
-        pending_deltas.append(textures_delta);
+        // Glossa patch: even before the first window opens, the root
+        // can produce font textures. Save them for the next visible pass.
+        if viewport_id == ViewportId::ROOT && !app.present_root() {
+            glutin.viewports.get_mut(&ViewportId::ROOT).unwrap().pending_delta.append(textures_delta);
+        } else {
+            pending_deltas.append(textures_delta);
+        }
 
         glutin.remove_viewports_not_in(&viewport_output);
 
@@ -970,7 +976,7 @@ impl GlowWinitRunning<'_> {
 
         egui_winit.handle_platform_output_with_event_loop(&window, event_loop, platform_output);
 
-        if is_visible {
+        if is_visible && (viewport_id != ViewportId::ROOT || app.present_root()) {
             let clipped_primitives = integration.egui_ctx.tessellate(shapes, pixels_per_point);
 
             {
@@ -1960,11 +1966,18 @@ fn render_immediate_viewport(
         *swap_interval
     };
 
+    // Glossa patch: all viewports share the atlas. Apply the hidden
+    // root's earlier updates before this window's partial updates.
+    let mut updates = viewports.get_mut(&ViewportId::ROOT)
+        .map(|root| std::mem::take(&mut root.pending_delta))
+        .unwrap_or_default();
+    updates.append(textures_delta);
     let Some(viewport) = viewports.get_mut(&viewport_id) else {
         warn!("Viewport disappeared unexpectedly!");
+        updates.clear();
         return;
     };
-    viewport.pending_delta.append(textures_delta);
+    viewport.pending_delta.append(updates);
 
     viewport.info.events.clear(); // they should have been processed
 

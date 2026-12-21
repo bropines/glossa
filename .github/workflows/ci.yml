@@ -184,8 +184,13 @@ jobs:
         timeout-minutes: 15
         run: |
           sudo apt-get install -y --no-install-recommends xvfb xauth libgl1 libglx-mesa0 libegl1 libgl1-mesa-dri libxkbcommon-x11-0
-          cargo build -p glossa-ui-egui --locked
+          cargo build -p glossa-ui-egui -p glossa-cli --locked
           xvfb-run -a -s "-screen 0 1600x1000x24" scripts/screenshot-smoke.sh target/debug/glossa target/screenshots
+      - name: Wayland main window and hidden popup
+        timeout-minutes: 5
+        run: |
+          sudo apt-get install -y --no-install-recommends weston dbus-daemon
+          bash scripts/wayland-smoke.sh target/debug/glossa target/screenshots/wayland
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -221,7 +226,7 @@ jobs:
       - name: Screenshot smoke test
         timeout-minutes: 15
         run: |
-          cargo build -p glossa-ui-egui --locked
+          cargo build -p glossa-ui-egui -p glossa-cli --locked
           scripts/screenshot-smoke.sh target/debug/glossa target/screenshots
       - name: Upload screenshots
         if: always()
@@ -263,7 +268,7 @@ jobs:
         env:
           GLOSSA_RENDERER: software
         run: |
-          cargo build -p glossa-ui-egui --locked
+          cargo build -p glossa-ui-egui -p glossa-cli --locked
           scripts/screenshot-smoke.sh target/debug/glossa.exe target/screenshots
       - name: Upload screenshots
         if: always()

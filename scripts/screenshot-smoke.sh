@@ -5,6 +5,7 @@
 #
 #   scripts/screenshot-smoke.sh path/to/glossa [OUT_DIR]
 #
+# Build glossa-cli alongside glossa to approve the isolated fixture.
 # Pictures land in OUT_DIR (default target/screenshots), one folder per
 # theme. Nothing is compared pixel for pixel: fonts differ between systems.
 # A debug build is best on Windows, where a release build has no console
@@ -20,6 +21,9 @@ set -u
 
 bin=${1:?usage: screenshot-smoke.sh path/to/glossa [OUT_DIR]}
 out=${2:-target/screenshots}
+cli=$(dirname "$bin")/glossa-cli
+[[ $bin == *.exe ]] && cli+=.exe
+[[ -x $cli ]] || { echo "Build glossa-cli alongside $bin first" >&2; exit 1; }
 IFS=',' read -r -a themes <<< "${GLOSSA_SMOKE_THEMES:-Glossa Dark,Glossa Light,macOS Light}"
 
 module=$(cd "$(dirname "$0")" && pwd)/smoke-module
@@ -84,11 +88,21 @@ check_automatically = false
 [server]
 enabled = false
 EOF
+    # Without approval even a correctly rendered window can contain
+    # nothing but the permission prompt in place of a translation.
+    if ! "$cli" --home "$home" module approve smoke --local; then
+        echo "$slug: could not approve the offline fixture" >> "$scratch/failed"
+        return 1
+    fi
     for t in $targets; do
         case $t in *"${GLOSSA_SMOKE_ONLY:-}"*) ;; *) continue ;; esac
         file="$out/$slug/${t//:/-}.png"
         start=$(date +%s)
-        "$bin" --home "$home" --screenshot "$t" "$file" 2> "$home/err.txt"
+        local -a flags=()
+        if [[ $t == popup && ${XDG_SESSION_TYPE:-} == wayland ]]; then
+            flags+=(--hidden)
+        fi
+        "$bin" --home "$home" "${flags[@]}" --screenshot "$t" "$file" 2> "$home/err.txt"
         code=$?
         echo run >> "$scratch/runs"
         printf '%-14s %-24s %4ss  %s\n' "$slug" "$t" "$(( $(date +%s) - start ))" "$(describe $code)"
@@ -108,6 +122,15 @@ EOF
             echo "$slug/$t: $(describe $code)" >> "$scratch/failed"
         elif [ ! -s "$file" ]; then
             echo "$slug/$t: no picture written" >> "$scratch/failed"
+        elif [[ "$t" == popup && "$OSTYPE" == linux* ]]; then
+            # A clipped header passes the colour checks. At the default
+            # scale this fixture must outgrow its 60-point creation height.
+            # PNG stores the IHDR height as four big-endian bytes.
+            local a b c d
+            read -r a b c d < <(od -An -tu1 -j20 -N4 "$file")
+            if (( a == 0 && b == 0 && c == 0 && d <= 60 )); then
+                echo "$slug/$t: popup still clipped at ${d}px" >> "$scratch/failed"
+            fi
         fi
     done
 }

@@ -231,10 +231,11 @@ Glossa then uses the clipboard.
 A click on the tray icon always opens the menu on Linux: indicators do
 not report clicks.
 
-On native Wayland the window toolkit cannot hide a window once it is on
-screen. When set to start hidden or close to the tray, Glossa asks the
-desktop to minimise the main window. Use the desktop's task switcher to
-restore it. The compositor decides whether to honour a minimise request.
+On native Wayland, starting hidden leaves the main window off screen.
+Closing to the tray releases the window and keeps the translation in
+memory. Use the tray menu or `glossa-cli action show_main_window` to open
+it again. If you used the desktop's minimise button instead, use the task
+switcher to restore that window.
 
 ## Network, proxy and certificate errors
 

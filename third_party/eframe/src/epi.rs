@@ -184,6 +184,12 @@ pub trait App {
     /// (A "viewport" in egui means an native OS window).
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut Frame);
 
+    /// Glossa patch: a native Wayland application can use the root solely
+    /// to drive immediate windows. Presenting even once would map it.
+    fn present_root(&self) -> bool {
+        true
+    }
+
     /// Get a handle to the app.
     ///
     /// Can be used from web to interact or other external context.

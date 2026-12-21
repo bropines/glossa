@@ -141,7 +141,7 @@ pub struct GlossaApp {
     /// The main window's visibility as we last set it.
     pub main_visible: bool,
     /// Native Wayland windows cannot be hidden with winit's visibility command.
-    minimise_instead_of_hide: bool,
+    separate_main: bool,
     /// macOS: shown in the Dock and Cmd+Tab (a full window is open).
     in_app_switcher: bool,
     /// When the system's light or dark mode was last looked at, and what the
@@ -215,9 +215,8 @@ impl GlossaApp {
         let session = Session::detect();
         // A Wayland session may still run an X11 window through XWayland.
         // Only the native Wayland backend cannot report or set visibility.
-        let minimise_instead_of_hide =
-            session.is_wayland() && cc.winit_window().is_some_and(|w| w.is_visible().is_none());
-        let start_visible = !launch.hidden || minimise_instead_of_hide;
+        let separate_main = session.is_wayland() && cc.winit_window().is_some_and(|w| w.is_visible().is_none());
+        let start_visible = !launch.hidden;
         if let Some(t) = &shell.tray {
             t.set_hotkeys_checked(cfg.hotkeys.enabled);
         }
@@ -270,7 +269,7 @@ impl GlossaApp {
             tasks,
             toasts: HashMap::new(),
             main_visible: start_visible,
-            minimise_instead_of_hide,
+            separate_main,
             in_app_switcher: false,
             mode_checked: None,
             started: false,
@@ -393,6 +392,7 @@ impl GlossaApp {
         if origin == egui::ViewportId::ROOT && !self.main_on_screen() {
             crate::notice::at_cursor(self, text, detail, error);
         } else {
+            let origin = if origin == egui::ViewportId::ROOT { self.main_id() } else { origin };
             self.toasts.insert(origin, crate::toast::Toast::new(text, detail, error, self.frames));
             self.ctx.request_repaint();
         }
@@ -405,7 +405,7 @@ impl GlossaApp {
 
     /// Whether the main window is showing (not hidden, not minimised).
     pub fn main_on_screen(&self) -> bool {
-        self.main_visible && !self.ctx.input_for(egui::ViewportId::ROOT, |i| i.viewport().minimized.unwrap_or(false))
+        self.main_visible && !self.ctx.input_for(self.main_id(), |i| i.viewport().minimized.unwrap_or(false))
     }
 
     pub fn copy_text(&mut self, text: &str) {
@@ -457,8 +457,24 @@ impl GlossaApp {
 
     // -- main window helpers ------------------------------------------------
 
+    pub fn native_wayland(&self) -> bool {
+        self.separate_main
+    }
+
+    pub fn main_id(&self) -> egui::ViewportId {
+        if self.separate_main {
+            egui::ViewportId::from_hash_of("glossa-main")
+        } else {
+            egui::ViewportId::ROOT
+        }
+    }
+
     pub fn show_main(&mut self) {
         self.main_visible = true;
+        if self.separate_main {
+            self.ctx.request_repaint_of(egui::ViewportId::ROOT);
+            return;
+        }
         self.ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(true));
         self.ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
         self.ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
@@ -484,6 +500,10 @@ impl GlossaApp {
     /// user is in (for opening it alongside the popup).
     pub fn show_main_unfocused(&mut self) {
         self.main_visible = true;
+        if self.separate_main {
+            self.ctx.request_repaint_of(egui::ViewportId::ROOT);
+            return;
+        }
         // winit shows a window without activating it only the first time;
         // after that `Visible(true)` activates it, and a Replace from the
         // popup would then type into Glossa instead of the user's program.
@@ -505,26 +525,25 @@ impl GlossaApp {
         } else {
             egui::WindowLevel::Normal
         };
-        self.ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::WindowLevel(level));
+        self.ctx.send_viewport_cmd_to(self.main_id(), egui::ViewportCommand::WindowLevel(level));
     }
 
     pub fn hide_main(&mut self) {
-        if self.minimise_instead_of_hide {
-            // The compositor can restore this surface at any time. Keep
-            // drawing its contents so it never presents an empty rectangle.
-            self.ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(true));
-            return;
-        }
         self.main_visible = false;
         // An error left open in it has been seen; kept, it would hold the
         // graphics loaded (see `maybe_unload`) for a window no one sees.
-        self.toasts.remove(&egui::ViewportId::ROOT);
+        self.toasts.remove(&self.main_id());
         self.remember_main_geometry();
-        self.ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(false));
+        if self.separate_main {
+            self.ctx.request_repaint_of(egui::ViewportId::ROOT);
+        } else {
+            self.ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(false));
+        }
     }
 
     fn remember_main_geometry(&mut self) {
-        let info = self.ctx.input(|i| i.viewport().clone());
+        let info = self.ctx.input(|i| i.raw.viewports.get(&self.main_id()).cloned());
+        let Some(info) = info else { return };
         if let (Some(outer), Some(inner)) = (info.outer_rect, info.inner_rect) {
             // The window is made again (`main.rs`) before the interface scale
             // is applied, so its size and place are read there unscaled.
@@ -1145,9 +1164,7 @@ impl eframe::App for GlossaApp {
         self.follow_system_mode(ctx);
         if !self.started {
             self.started = true;
-            if self.launch.hidden && self.minimise_instead_of_hide {
-                self.hide_main();
-            } else if !self.main_visible {
+            if !self.separate_main && !self.main_visible {
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(false));
             }
             if let Some(text) = self.launch.popup_text.clone() {
@@ -1231,7 +1248,7 @@ impl eframe::App for GlossaApp {
             }
         }
         if self.main_visible
-            && !self.minimise_instead_of_hide
+            && !self.separate_main
             && self.cfg.general.minimize_to_tray_on_minimize
             && self.tray.is_some()
             && ctx.input(|i| i.viewport().minimized).unwrap_or(false)
@@ -1262,7 +1279,7 @@ impl eframe::App for GlossaApp {
         // frame kept the program drawing ~10 frames a second for as long as
         // a popup stayed open.
         let child_shown = ctx.input(|i| i.raw.viewports.keys().any(|id| *id != egui::ViewportId::ROOT));
-        if !self.main_visible && needs_ui && !child_shown {
+        if !self.separate_main && !self.main_visible && needs_ui && !child_shown {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::RequestPaintWhileHidden);
         }
         self.maybe_unload(needs_ui);
@@ -1285,6 +1302,10 @@ impl eframe::App for GlossaApp {
         if self.watch.is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+    }
+
+    fn present_root(&self) -> bool {
+        !self.separate_main
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -1311,7 +1332,22 @@ impl eframe::App for GlossaApp {
         if self.main_visible {
             phase("main window");
             let _trace = crate::frametrace::begin(&ctx, "main");
-            crate::main_window::show(self, ui);
+            if self.separate_main {
+                // Wayland has no unminimise request. Drop the toplevel on
+                // tray close and let the next pass create it again.
+                ctx.show_viewport_immediate(self.main_id(), crate::main_viewport(&self.cfg), |ui, _| {
+                    if ui.input(|i| i.viewport().close_requested()) {
+                        if self.cfg.general.minimize_to_tray_on_close && self.tray.is_some() {
+                            self.hide_main();
+                        } else {
+                            self.quit();
+                        }
+                    }
+                    crate::main_window::show(self, ui);
+                });
+            } else {
+                crate::main_window::show(self, ui);
+            }
         }
         phase("popup");
         crate::popup::show(self, &ctx);

@@ -312,6 +312,31 @@ impl Wake {
     }
 }
 
+fn main_viewport(cfg: &glossa_core::Config) -> egui::ViewportBuilder {
+    static ICON: std::sync::OnceLock<std::sync::Arc<egui::IconData>> = std::sync::OnceLock::new();
+    let geometry = cfg.windows.get("main").copied();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Glossa")
+        .with_app_id("glossa")
+        .with_inner_size(geometry.map(|g| [g.width, g.height]).unwrap_or([680.0, 470.0]))
+        .with_min_inner_size([420.0, 300.0])
+        .with_decorations(!chrome::custom(cfg))
+        .with_transparent(style::needs_transparent_root(cfg))
+        .with_window_level(if cfg.appearance.main_always_on_top {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        })
+        .with_icon(ICON.get_or_init(|| std::sync::Arc::new(app_icon(64))).clone());
+    if let Some(g) = geometry {
+        viewport = viewport.with_position([g.x, g.y]);
+        if g.maximized {
+            viewport = viewport.with_maximized(true);
+        }
+    }
+    viewport
+}
+
 fn main() -> eframe::Result<()> {
     let launch = parse_args();
     if launch.screenshot.is_some() {
@@ -489,27 +514,7 @@ fn main() -> eframe::Result<()> {
         first = false;
 
         let cfg = engine.config();
-        let geometry = cfg.windows.get("main").copied();
-        let mut viewport = egui::ViewportBuilder::default()
-            .with_title("Glossa")
-            .with_app_id("glossa")
-            .with_inner_size(geometry.map(|g| [g.width, g.height]).unwrap_or([680.0, 470.0]))
-            .with_min_inner_size([420.0, 300.0])
-            .with_decorations(!chrome::custom(&cfg))
-            .with_transparent(style::needs_transparent_root(&cfg))
-            .with_visible(start_visible)
-            .with_window_level(if cfg.appearance.main_always_on_top {
-                egui::WindowLevel::AlwaysOnTop
-            } else {
-                egui::WindowLevel::Normal
-            })
-            .with_icon(app_icon(64));
-        if let Some(g) = geometry {
-            viewport = viewport.with_position([g.x, g.y]);
-            if g.maximized {
-                viewport = viewport.with_maximized(true);
-            }
-        }
+        let viewport = main_viewport(&cfg).with_visible(start_visible);
         // Fonts for other scripts and emoji are Glossa's own business
         // (`fonts::Fonts` loads them when such text first shows, used from
         // the next frame). eframe's system-font lookup is not built in; its

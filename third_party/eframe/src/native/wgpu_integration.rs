@@ -847,7 +847,13 @@ impl WgpuWinitRunning<'_> {
             viewport_output,
         } = full_output;
 
-        pending_deltas.append(textures_delta);
+        // Glossa patch: even before the first window opens, the root
+        // can produce font textures. Save them for the next visible pass.
+        if viewport_id == ViewportId::ROOT && !app.present_root() {
+            viewports.get_mut(&ViewportId::ROOT).unwrap().pending_delta.append(textures_delta);
+        } else {
+            pending_deltas.append(textures_delta);
+        }
 
         remove_viewports_not_in(viewports, painter, viewport_from_window, &viewport_output);
 
@@ -873,7 +879,7 @@ impl WgpuWinitRunning<'_> {
 
         egui_winit.handle_platform_output_with_event_loop(window, event_loop, platform_output);
 
-        let vsync_secs = if is_visible {
+        let vsync_secs = if is_visible && (viewport_id != ViewportId::ROOT || app.present_root()) {
             let clipped_primitives = egui_ctx.tessellate(shapes, pixels_per_point);
 
             let mut screenshot_commands = vec![];
@@ -1338,11 +1344,18 @@ fn render_immediate_viewport(
         ..
     } = &mut *shared_mut;
 
+    // Glossa patch: all viewports share the atlas. Apply the hidden
+    // root's earlier updates before this window's partial updates.
+    let mut updates = viewports.get_mut(&ViewportId::ROOT)
+        .map(|root| std::mem::take(&mut root.pending_delta))
+        .unwrap_or_default();
+    updates.append(textures_delta);
     let Some(viewport) = viewports.get_mut(&ids.this) else {
         warn!("Viewport disappeared unexpectedly!");
+        updates.clear();
         return;
     };
-    viewport.pending_delta.append(textures_delta);
+    viewport.pending_delta.append(updates);
 
     viewport.info.events.clear(); // they should have been processed
     let (Some(egui_winit), Some(window)) = (&mut viewport.egui_winit, &viewport.window) else {

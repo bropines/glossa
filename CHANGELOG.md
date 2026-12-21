@@ -15,13 +15,15 @@ the notes of its GitHub release.
 
 ### Fixed
 
+- On native Wayland, closing to the tray and starting hidden allow both
+  the main window and translation popup to open again. The Russian popup
+  title now uses words for the language direction. Popups resize after a late
+  compositor response instead of staying clipped at their initial size
+  ([#68](https://github.com/bropines/glossa/issues/68)).
 - Windows: the translation popup opens at its own size without flashing a
   large window or briefly showing the main window when waking from the tray.
 - Windows: opening the main window after a popup with the GPU renderer
   could hang while looking up the window for Snap Layouts.
-- Wayland: closing to the tray now asks the desktop to minimise the window
-  and keeps its contents available for restore. Hiding it could leave an
-  empty rectangle on screen ([#68](https://github.com/bropines/glossa/issues/68)).
 
 ## [0.1.3] - 2026-11-29
 

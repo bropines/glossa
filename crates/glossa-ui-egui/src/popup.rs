@@ -44,6 +44,9 @@ pub struct PopupState {
     /// the user's edge drag (macOS) resized the window back to it, the popup
     /// adopted that, and the two fought every frame.
     pub created_size: egui::Vec2,
+    /// An initial Wayland configure can restore the creation size after
+    /// the first fit. Bound retries when the compositor constrains the size.
+    fit_retries: u8,
     pub pinned: bool,
     /// The pointer position it was opened at, in physical pixels, while it is
     /// placed automatically (kept on screen as its size changes). `None` once
@@ -121,6 +124,7 @@ pub fn open(app: &mut GlossaApp, text: String, cursor: Option<(i32, i32)>) {
         user_size: remembered_size(app),
         resizing: false,
         sized_at: now,
+        fit_retries: 0,
         last_hover: now,
         hovered: false,
         favorite: false,
@@ -161,6 +165,7 @@ pub fn show_text(app: &mut GlossaApp, source: String, outcome: Option<Arc<Transl
         user_size: remembered_size(app),
         resizing: false,
         sized_at: now,
+        fit_retries: 0,
         last_hover: now,
         hovered: false,
         favorite: false,
@@ -357,13 +362,17 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
         close = c;
         desired = r;
         outer = ui.input(|i| i.viewport().outer_rect);
-        inner = ui.input(|i| i.viewport().inner_rect);
+        // Wayland provides a local extent but no desktop coordinates.
+        inner = ui.input(|i| i.viewport().inner_rect.or_else(|| app.native_wayland().then(|| i.viewport_rect())));
     });
     // Where the system itself resizes a borderless window by its edges
     // (macOS), our edge strips never see the drag: a size the window takes
     // well after we last set one, with the pointer just over it, is the
     // user's too.
-    if !state.resizing
+    // A slow Wayland configure can arrive well after 400 ms. Only
+    // adopt an explicit edge drag there, or a stale size gets pinned.
+    if !app.native_wayland()
+        && !state.resizing
         && state.sized_at.elapsed() > Duration::from_millis(400)
         && state.last_hover.elapsed() < Duration::from_secs(2)
         && inner.is_some_and(|r| (r.size() - state.size.max(MIN_SIZE)).length() > 1.0)
@@ -410,7 +419,12 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
         return;
     }
     // Fit the window to its content, and keep it on screen at its new size.
-    if (desired - state.size).length() > 1.0 {
+    let changed = (desired - state.size).length() > 1.0;
+    let actual = inner.map(|r| r.size());
+    if changed || retry_fit(&mut state.fit_retries, actual, desired, state.resizing) {
+        if changed && app.native_wayland() {
+            state.fit_retries = 3;
+        }
         tracing::trace!(?desired, old = ?state.size, "popup resized");
         state.size = desired;
         state.sized_at = Instant::now();
@@ -424,6 +438,16 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
         }
     }
     app.popup = Some(state);
+}
+
+/// A compositor may constrain the window. Never keep requesting frames
+/// indefinitely, or interfere once the user takes over the resize.
+fn retry_fit(retries: &mut u8, actual: Option<egui::Vec2>, desired: egui::Vec2, dragging: bool) -> bool {
+    if *retries == 0 || dragging || !actual.is_some_and(|size| (size - desired).length() > 1.0) {
+        return false;
+    }
+    *retries -= 1;
+    true
 }
 
 /// Draw the popup. Returns (close requested, desired size).
@@ -1046,6 +1070,19 @@ fn secondary_text(t: &glossa_core::Translation) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fit_recovers_from_a_late_configure_but_respects_drag_and_constraints() {
+        let mut retries = 3;
+        let desired = vec2(600.0, 99.0);
+        let initial = Some(vec2(350.0, 60.0));
+        assert!(!retry_fit(&mut retries, Some(desired), desired, false));
+        assert!(!retry_fit(&mut retries, initial, desired, true));
+        for _ in 0..3 {
+            assert!(retry_fit(&mut retries, initial, desired, false));
+        }
+        assert!(!retry_fit(&mut retries, initial, desired, false));
+    }
 
     #[test]
     fn soft_clamp_never_panics() {

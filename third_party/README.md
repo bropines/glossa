@@ -11,6 +11,11 @@ tag (the crate on crates.io comes without them); copy the new tag's when
 upgrading. Unchanged except for these fixes, marked `Glossa patch` in the
 source:
 
+- `src/epi.rs` and both native renderers expose `App::present_root`.
+  On Wayland Glossa keeps the root unmapped and presents immediate windows
+  for both the main view and the popup. This keeps the event loop usable
+  when a window is closed to the tray. Dropping that window avoids relying
+  on a compositor-specific request to restore a minimised surface.
 - `src/native/epi_integration.rs`: respect an explicitly hidden root viewport
   after the first paint. Showing it before processing `Visible(false)` flashed
   the main window on Windows when a hotkey woke only the translation popup.
