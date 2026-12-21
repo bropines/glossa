@@ -9,8 +9,7 @@ the notes of its GitHub release.
 
 ### Added
 
-- Choose shortcut modifiers and keys with the mouse, including the Windows
-  key. Shortcut instructions wrap underneath the field.
+- Compose shortcuts on the built-in keyboard, including the Windows key.
 - Select and copy text directly on translated regions or the whole screen.
   Change target language without capturing or recognising the screen again.
 - On Windows, request a one-off restart as administrator or approve a

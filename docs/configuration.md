@@ -236,9 +236,12 @@ enabled = ["deepl", "google"]
 
 ### `[hotkeys]`
 
-Click a shortcut to record it or toggle the modifiers beneath it and choose a
-key with **+**. This works even when Windows intercepts the combination while
-you are recording it. Apply to register the shortcut. If another application
+Click the shortcut field to record a physical combination. Alternatively,
+click its keyboard button, toggle modifiers, choose a key and click **Assign**.
+For example, click **Win**, **Alt** and **S** to set a combination that
+Windows intercepts during recording. **More keys** includes the numeric
+keypad and navigation keys. Escape discards the keyboard draft.
+Apply to register the shortcut. If another application
 owns it, Glossa shows the conflict.
 
 | key | type | default | set in | what it does |

@@ -24,6 +24,8 @@ use glossa_core::LangId;
 use crate::app::GlossaApp;
 use crate::style::{c, Look};
 
+pub(crate) mod picker;
+
 /// Points per key width ("1u") at scale 1.
 const UNIT: f32 = 40.0;
 /// The keyboard case's margin around the keys, in units.
@@ -101,6 +103,17 @@ impl Layout {
         let at = |s: &str| s.chars().nth(col).unwrap_or(' ');
         (at(self.plain[row]), at(self.shifted[row]))
     }
+}
+
+/// Shortcuts identify physical keys, including punctuation. egui's
+/// descriptive names ("OpenBracket", "Backtick") are not config names.
+pub(crate) fn shortcut_key(key: egui::Key) -> Option<String> {
+    for (row, keys) in PHYSICAL.iter().enumerate() {
+        if let Some(col) = keys.iter().position(|k| *k == key) {
+            return Some(ENGLISH.chars(row, col).0.to_ascii_uppercase().to_string());
+        }
+    }
+    key.name().parse::<glossa_core::Hotkey>().ok().map(|hotkey| hotkey.key.0)
 }
 
 /// The rows of keys, left to right, each 15 units wide.
@@ -656,17 +669,7 @@ fn legend(
             let name = st.layout().lang.native_name();
             painter.text(face.center(), Align2::CENTER_CENTER, name, font(0.22), weak);
         }
-        Kind::Menu => {
-            // The menu key: a page with lines.
-            let s = 0.3 * unit;
-            let r = Rect::from_center_size(face.center(), vec2(s * 0.8, s));
-            let st = Stroke::new((0.035 * unit).max(1.0), weak);
-            painter.rect_stroke(r, 1.0, st, egui::StrokeKind::Middle);
-            for k in 1..=3 {
-                let y = r.top() + r.height() * k as f32 / 4.0;
-                painter.line_segment([pos2(r.left() + s * 0.15, y), pos2(r.right() - s * 0.15, y)], st);
-            }
-        }
+        Kind::Menu => menu_glyph(painter, face, unit, weak),
         Kind::Inert(key) => {
             painter.text(face.center(), Align2::CENTER_CENTER, app.t(key), font(0.22), weak);
         }
@@ -681,6 +684,18 @@ fn legend(
         Kind::Shift => labelled(painter, face, unit, Some(Glyph::Shift), &app.t(names.shift), text),
         Kind::Backspace => labelled(painter, face, unit, Some(Glyph::Backspace), &app.t(names.backspace), text),
         Kind::Enter => labelled(painter, face, unit, Some(Glyph::Enter), &app.t(names.enter), text),
+    }
+}
+
+/// The menu key is a page with lines.
+fn menu_glyph(painter: &Painter, face: Rect, unit: f32, weak: Color32) {
+    let s = 0.3 * unit;
+    let r = Rect::from_center_size(face.center(), vec2(s * 0.8, s));
+    let st = Stroke::new((0.035 * unit).max(1.0), weak);
+    painter.rect_stroke(r, 1.0, st, egui::StrokeKind::Middle);
+    for k in 1..=3 {
+        let y = r.top() + r.height() * k as f32 / 4.0;
+        painter.line_segment([pos2(r.left() + s * 0.15, y), pos2(r.right() - s * 0.15, y)], st);
     }
 }
 

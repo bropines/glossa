@@ -494,94 +494,60 @@ pub fn hotkey_label(hotkey: &Hotkey) -> String {
     hotkey_parts(hotkey).join("+")
 }
 
-pub fn start_hotkey_edit(ui: &Ui, salt: &str) {
-    begin_capture(ui, hotkey_capture_id(ui, salt));
-}
-
-fn begin_capture(ui: &Ui, id: egui::Id) {
-    ui.data_mut(|d| {
-        d.insert_temp(id, true);
-        d.insert_temp(egui::Id::unique("editing-hotkey"), id);
-        d.insert_temp(id.with("mods"), glossa_core::hotkey::Modifiers::default());
-    });
-}
-
-/// A hotkey field: shows the chord; click, then press a combination.
-/// Escape cancels, Backspace clears. Returns `Some(new)` when it changed
-/// (`Some(None)` for cleared).
-pub fn hotkey_field(ui: &mut Ui, id_salt: &str, current: Option<&Hotkey>, prompt: &str) -> Option<Option<Hotkey>> {
-    use glossa_core::hotkey::Modifiers;
-    let id = hotkey_capture_id(ui, id_salt);
+/// Click the field for immediate physical recording, or the keyboard
+/// button to compose a shortcut without triggering it on the desktop.
+pub fn hotkey_field(
+    app: &crate::app::GlossaApp,
+    ui: &mut Ui,
+    salt: &str,
+    title: &str,
+    current: Option<&Hotkey>,
+    preview: bool,
+) -> Option<Option<Hotkey>> {
+    let id = hotkey_capture_id(ui, salt);
     let active = egui::Id::unique("editing-hotkey");
-    let capturing = ui.data(|d| d.get_temp::<egui::Id>(active) == Some(id));
-    let mut result = None;
-    ui.vertical(|ui| {
-        let text = current.map(|h| hotkey_parts(h).join(" + ")).unwrap_or_default();
-        let response = ui.add(egui::Button::new(text).selected(capturing).min_size(vec2(170.0, 0.0)));
-        if response.clicked() {
-            if capturing {
-                ui.data_mut(|d| {
-                    d.remove::<egui::Id>(active);
-                    d.remove::<bool>(id);
-                });
-            } else {
-                begin_capture(ui, id);
-            }
-            ui.ctx().request_repaint();
-            return;
-        }
-        if !capturing {
-            return;
-        }
-        ui.set_width(244.0);
-        let mut mods = ui.data(|d| d.get_temp::<Modifiers>(id.with("mods"))).unwrap_or_default();
-        let names = glossa_platform::shell::SHELL.modifier_names;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            for (name, value) in [
-                (names.ctrl, &mut mods.ctrl),
-                (names.alt, &mut mods.alt),
-                (names.shift, &mut mods.shift),
-                (names.meta, &mut mods.meta),
-            ] {
-                if ui.add(egui::Button::new(name).selected(*value)).clicked() {
-                    *value = !*value;
-                }
-            }
-            egui::ComboBox::from_id_salt(id.with("key")).width(42.0).selected_text("+").show_ui(ui, |ui| {
-                for key in Hotkey::key_names() {
-                    if ui.selectable_label(false, key).clicked() {
-                        result = Some(Some(Hotkey::new(mods, key)));
-                    }
-                }
-            });
+    let recording = ui.data(|d| d.get_temp::<egui::Id>(active) == Some(id));
+    let label = if recording {
+        app.t("options.hotkeys.record")
+    } else {
+        current.map(hotkey_label).unwrap_or_else(|| app.t("options.hotkeys.empty"))
+    };
+    let text = if !recording && current.is_none() { RichText::new(&label).weak() } else { RichText::new(&label) };
+    let size = ui.spacing().interact_size.y.max(24.0);
+    let field = ui.add_sized([170.0, size], egui::Button::new(text).truncate().selected(recording));
+    let hint = app.t("options.hotkeys.press_keys");
+    let field = field.on_hover_text(if current.is_some() && !recording { format!("{label}\n{hint}") } else { hint });
+    let keyboard = crate::icons::sized_button(
+        ui,
+        &app.look,
+        crate::icons::Icon::Keyboard,
+        &app.t("options.hotkeys.pick"),
+        size,
+        true,
+    );
+    let open = preview || keyboard.clicked();
+    if field.clicked() && !recording {
+        field.surrender_focus();
+        ui.data_mut(|d| {
+            d.insert_temp(id, true);
+            d.insert_temp(active, id);
         });
-        ui.add(egui::Label::new(RichText::new(prompt).small().weak()).wrap());
-        if response.clicked_elsewhere()
-            && !ui.min_rect().contains(ui.ctx().pointer_interact_pos().unwrap_or_default())
-            && result.is_none()
-            && !egui::Popup::is_any_open(ui.ctx())
-        {
-            ui.data_mut(|d| d.remove::<bool>(id));
-        }
-        ui.data_mut(|d| d.insert_temp(id.with("mods"), mods));
-        if result.is_none() {
-            result = hotkey_capture(ui, id);
-            if let Some(Some(hk)) = &mut result {
-                hk.mods.ctrl |= mods.ctrl;
-                hk.mods.alt |= mods.alt;
-                hk.mods.shift |= mods.shift;
-                hk.mods.meta |= mods.meta;
-            }
-        }
-        if result.is_some() || !ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
+        ui.ctx().request_repaint();
+    } else if recording {
+        let finished = open || field.clicked() || field.clicked_elsewhere() || !ui.input(|i| i.focused);
+        let change = if finished { None } else { hotkey_capture(ui, id) };
+        if finished || !ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
             ui.data_mut(|d| {
                 d.remove::<egui::Id>(active);
                 d.remove::<bool>(id);
             });
+            ui.ctx().request_repaint();
         }
-    });
-    result
+        if change.is_some() {
+            return change;
+        }
+    }
+    crate::keyboard::picker::show(app, ui, id, title, current, open)
 }
 
 /// Where a hotkey field keeps whether it is waiting for a combination.
@@ -609,21 +575,15 @@ pub fn hotkey_capture(ui: &mut Ui, id: egui::Id) -> Option<Option<Hotkey>> {
                     egui::Key::Escape => out = Some(None::<Option<Hotkey>>),
                     egui::Key::Backspace | egui::Key::Delete if modifiers.is_none() => out = Some(Some(None)),
                     k => {
-                        if let Ok(hk) = format!(
-                            "{}{}{}{}{}",
-                            if modifiers.ctrl || modifiers.command && glossa_platform::shell::SHELL.command_is_ctrl {
-                                "Ctrl+"
-                            } else {
-                                ""
-                            },
-                            if modifiers.alt { "Alt+" } else { "" },
-                            if modifiers.shift { "Shift+" } else { "" },
-                            if modifiers.mac_cmd || glossa_platform::input::windows_key_down() { "Meta+" } else { "" },
-                            k.name()
-                        )
-                        .parse::<Hotkey>()
-                        {
-                            out = Some(Some(Some(hk)));
+                        if let Some(name) = crate::keyboard::shortcut_key(k) {
+                            let mods = glossa_core::hotkey::Modifiers {
+                                ctrl: modifiers.ctrl
+                                    || modifiers.command && glossa_platform::shell::SHELL.command_is_ctrl,
+                                alt: modifiers.alt,
+                                shift: modifiers.shift,
+                                meta: modifiers.mac_cmd || glossa_platform::input::windows_key_down(),
+                            };
+                            out = Some(Some(Some(Hotkey::new(mods, name))));
                         }
                     }
                 }
@@ -665,26 +625,12 @@ mod tests {
     }
 
     #[test]
-    fn gui_modifiers_and_a_physical_key_form_one_shortcut() {
-        let ctx = egui::Context::default();
-        let mut input = egui::RawInput::default();
-        input.events.push(egui::Event::Key {
-            key: egui::Key::S,
-            physical_key: Some(egui::Key::S),
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        });
-        let mut result = None;
-        let mut frame = ctx.run_ui(input, |ui| {
-            start_hotkey_edit(ui, "test");
-            let id = hotkey_capture_id(ui, "test");
-            let mods = glossa_core::hotkey::Modifiers { alt: true, meta: true, ..Default::default() };
-            ui.data_mut(|d| d.insert_temp(id.with("mods"), mods));
-            result = hotkey_field(ui, "test", None, "Press keys");
-        });
-        frame.textures_delta.clear();
-        assert_eq!(result, Some(Some("Alt+Win+S".parse().unwrap())));
+    fn punctuation_uses_the_physical_shortcut_name() {
+        let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
+        for key in [egui::Key::OpenBracket, egui::Key::CloseBracket, egui::Key::Equals, egui::Key::Backtick] {
+            let hk = capture(key, key, ctrl).unwrap().unwrap();
+            assert_eq!(hk.to_string().parse::<Hotkey>().unwrap(), hk);
+        }
     }
 
     #[test]

@@ -923,16 +923,16 @@ fn hotkeys(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     // at a desktop shortcut instead.
     let portal = app.hotkeys.as_ref().is_some_and(|h| h.uses_portal());
     if app.hotkeys.is_none() || (app.session.is_wayland() && !portal) {
-        let token = &d.server.token;
-        let cmd =
-            format!("{CURL} -s -H \"Authorization: Bearer {token}\" \"http://{}/v1/action/show_popup\"", d.server.bind);
+        let cmd = |token: &str| {
+            format!("{CURL} -s -H \"Authorization: Bearer {token}\" \"http://{}/v1/action/show_popup\"", d.server.bind)
+        };
         ui.label(RichText::new(app.t("options.hotkeys.wayland")).color(app.look.weak_text()));
         ui.horizontal(|ui| {
-            ui.code(&cmd);
+            ui.add(egui::Label::new(RichText::new(cmd("<token>")).monospace()).wrap());
             if crate::icons::sized_button(ui, &app.look, crate::icons::Icon::Copy, &app.t("edit.copy"), 18.0, true)
                 .clicked()
             {
-                ui.ctx().copy_text(cmd.clone());
+                ui.ctx().copy_text(cmd(&d.server.token));
             }
         });
     }
@@ -955,20 +955,15 @@ fn hotkeys(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 if action == Action::Quit || !action.offered() {
                     continue;
                 }
-                ui.label(app.t(&format!("action.{}", action.id())));
+                let title = app.t(&format!("action.{}", action.id()));
+                ui.label(&title);
                 let current = d.hotkeys.bindings.get(&action).cloned();
                 ui.horizontal_top(|ui| {
-                    if action == Action::ShowMainWindow
-                        && app.launch.screenshot.as_ref().is_some_and(|(what, _)| what == "options:hotkey")
+                    let preview = action == Action::ShowMainWindow
+                        && app.launch.screenshot.as_ref().is_some_and(|(what, _)| what == "options:hotkey");
+                    if let Some(change) =
+                        crate::widgets::hotkey_field(app, ui, action.id(), &title, current.as_ref(), preview)
                     {
-                        crate::widgets::start_hotkey_edit(ui, action.id());
-                    }
-                    if let Some(change) = crate::widgets::hotkey_field(
-                        ui,
-                        action.id(),
-                        current.as_ref(),
-                        &app.t("options.hotkeys.press_keys"),
-                    ) {
                         match change {
                             Some(hk) => {
                                 d.hotkeys.bindings.insert(action, hk);
@@ -1022,8 +1017,7 @@ fn panel_hotkeys(app: &GlossaApp, ui: &mut egui::Ui, d: &mut glossa_core::Config
                 let current = d.hotkeys.panels.get(&id).cloned();
                 ui.horizontal_top(|ui| {
                     let salt = format!("panel-hotkey-{id}");
-                    if let Some(change) =
-                        crate::widgets::hotkey_field(ui, &salt, current.as_ref(), &app.t("options.hotkeys.press_keys"))
+                    if let Some(change) = crate::widgets::hotkey_field(app, ui, &salt, &title, current.as_ref(), false)
                     {
                         match change {
                             Some(hk) => {
