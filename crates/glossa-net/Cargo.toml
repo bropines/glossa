@@ -20,7 +20,7 @@ tracing = { workspace = true }
 # Linux and the BSDs, with the bundled Mozilla roots (ureq's default) as the
 # fallback where the system has none.
 [target.'cfg(windows)'.dependencies]
-winreg = "0.55"
+winreg = "0.56"
 ureq = { workspace = true, features = ["platform-verifier"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

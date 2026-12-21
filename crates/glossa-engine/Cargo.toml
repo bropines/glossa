@@ -42,7 +42,7 @@ whatlang = "0.18"
 getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-winreg = "0.55"
+winreg = "0.56"
 
 # The D-Bus service (`dbus`). `blocking` runs a translation off zbus's
 # executor thread; zbus already depends on it.
