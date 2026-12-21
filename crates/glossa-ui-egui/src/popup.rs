@@ -542,7 +542,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
         + 20.0; // and the down arrow after it
                 // The actions sit in the middle, so each side needs room for the wider
                 // of the title and the window buttons.
-    let title_w = 2.0 * title_w.max(3.0 * (icon + 2.0)) + 5.0 * (icon + 1.0) + 24.0;
+    let title_w = 2.0 * title_w.max(3.0 * (icon + 2.0)) + 6.0 * (icon + 1.0) + 24.0;
     // A size the user gave it wins; "Auto size" off is a fixed box at the
     // maximum size; otherwise the width follows the content.
     let desired_w = match st.user_size {
@@ -574,7 +574,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
             // -- header: title | actions (centred) | window buttons ----------
-            let n_actions = 1 + [cfg.icons.replace, cfg.icons.copy, cfg.icons.listen, cfg.icons.dictionary]
+            let n_actions = 2 + [cfg.icons.replace, cfg.icons.copy, cfg.icons.listen, cfg.icons.dictionary]
                 .iter()
                 .filter(|on| **on)
                 .count();
@@ -697,6 +697,13 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
                 let size = icon_base;
                 let translation = st.outcome.as_ref().map(|o| o.translation.text.clone()).unwrap_or_default();
                 let has = !translation.is_empty();
+                if ui
+                    .add_enabled(has, egui::Button::new("Aa").min_size(vec2(size, size)).small())
+                    .on_hover_text(app.t("reader.open"))
+                    .clicked()
+                {
+                    crate::reader::open(app, st.source.clone(), translation.clone());
+                }
                 let star = if st.favorite { Icon::StarFilled } else { Icon::Star };
                 let tip = if st.favorite { app.t("msg.remove_favorite") } else { app.t("msg.add_favorite") };
                 if icons::sized_button(ui, &look, star, &tip, size, has && !st.from_ocr).clicked() {

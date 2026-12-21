@@ -117,6 +117,7 @@ pub struct GlossaApp {
     /// is hidden.
     pub notice: Option<crate::notice::Notice>,
     pub in_place: Option<crate::inplace::InPlace>,
+    pub reader: Option<crate::reader::Reader>,
     /// The window showing a recognised region's text and translation.
     pub ocr_result: Option<crate::ocr_result::ResultWindow>,
     pub options: Option<crate::options::OptionsState>,
@@ -256,6 +257,7 @@ impl GlossaApp {
             ocr_background: None,
             notice: None,
             in_place: None,
+            reader: None,
             ocr_result: None,
             options: None,
             welcome,
@@ -1271,6 +1273,7 @@ impl eframe::App for GlossaApp {
             || self.ocr.is_some()
             || self.notice.is_some()
             || self.in_place.is_some()
+            || self.reader.is_some()
             || self.ocr_result.is_some()
             || self.options.is_some()
             || self.dictionary.is_some()
@@ -1371,6 +1374,7 @@ impl eframe::App for GlossaApp {
         crate::ocr::show(self, &ctx);
         crate::inplace::show(self, &ctx);
         crate::ocr_result::show(self, &ctx);
+        crate::reader::show(self, &ctx);
         phase("options");
         crate::options::show(self, &ctx);
         phase("dictionary");

@@ -35,6 +35,7 @@ mod options;
 mod popup;
 mod presets;
 mod preview;
+mod reader;
 mod rich;
 mod screenshot;
 mod scroll;

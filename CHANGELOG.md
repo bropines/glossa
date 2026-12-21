@@ -13,6 +13,9 @@ the notes of its GitHub release.
   key. Shortcut instructions wrap underneath the field.
 - On Windows, request a one-off restart as administrator or remember the
   UAC request at sign-in. Declining the prompt keeps normal permissions.
+- Open **Aa** from a popup or an in-place translation to select, edit and
+  copy the result, compare the original and change text size and colours.
+  In-place translation can also outline the translated areas.
 
 ### Fixed
 

@@ -42,6 +42,7 @@ pub struct InPlace {
     items: Vec<Item>,
     texture: Option<egui::TextureHandle>,
     show_original: bool,
+    mark_blocks: bool,
     /// Whether the window has had the focus; losing it after that means a
     /// click elsewhere, which closes it.
     focused: bool,
@@ -93,6 +94,7 @@ pub fn open(app: &mut GlossaApp, image: image::RgbaImage, region: GRect, outcome
         items,
         texture: None,
         show_original: false,
+        mark_blocks: false,
         focused: false,
         bar_on_top,
         full_screen,
@@ -245,6 +247,13 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
             let k = picture.width() / st.image.width().max(1) as f32;
             for item in &mut st.items {
                 paint_item(&p, picture.min, k, item);
+                if st.mark_blocks {
+                    let centre = picture.min + item.centre * k;
+                    let half = item.size * (k * 0.5);
+                    let corners = [vec2(-half.x, -half.y), vec2(half.x, -half.y), half, vec2(-half.x, half.y)];
+                    let points = corners.map(|offset| centre + rotate(offset, item.angle));
+                    p.add(egui::Shape::closed_line(points.to_vec(), egui::Stroke::new(1.5, look.accent())));
+                }
             }
         }
         if st.full_screen {
@@ -269,7 +278,15 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
             use crate::icons::{command_button, Icon};
             // Names while the strip has room for them; icons with tooltips
             // over a narrow region.
-            let named = bar.width() >= 480.0;
+            let named = bar.width() >= 590.0;
+            if ui.button("Aa").on_hover_text(app.t("reader.open")).clicked() || held.double_clicked() {
+                let source = glossa_engine::ocr::copy_text(&st.outcome.ocr, app.cfg.ocr.copy_joined_lines);
+                crate::reader::open(app, source, translated_text(st));
+            }
+            if crate::icons::sized_button(ui, &look, Icon::Boxes, &app.t("reader.mark"), 18.0, true).clicked() {
+                st.mark_blocks = !st.mark_blocks;
+                st.show_original = false;
+            }
             let shown = |label: &str| if named { label.to_owned() } else { String::new() };
             let (label, key) =
                 if st.show_original { (app.t("ocr.translation"), "Space") } else { (app.t("ocr.original"), "Space") };
@@ -307,12 +324,14 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
 }
 
 fn copy_translation(app: &mut GlossaApp, st: &InPlace) {
-    let text = st
-        .outcome
+    app.copy_text(&translated_text(st));
+}
+
+fn translated_text(st: &InPlace) -> String {
+    st.outcome
         .translated_text()
         .map(str::to_owned)
-        .unwrap_or_else(|| st.outcome.blocks.iter().map(|b| b.translation.as_str()).collect::<Vec<_>>().join("\n"));
-    app.copy_text(&text);
+        .unwrap_or_else(|| st.outcome.blocks.iter().map(|b| b.translation.as_str()).collect::<Vec<_>>().join("\n"))
 }
 
 /// Paint one item: its box in the background colour, then its text fitted
