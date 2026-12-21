@@ -50,7 +50,6 @@ pub static BUNDLED: &[Bundled] = bundled![
     "yandex-web",
     "deepl-web"["ru"],
     "lara",
-    "modernmt",
     "multitran"["ru"],
     "lingvo-live"["ru"],
     "oxford-learners"["ru"],

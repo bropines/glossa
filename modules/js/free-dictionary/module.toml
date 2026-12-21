@@ -5,7 +5,7 @@ capabilities = ["dictionary"]
 [module]
 id = "free-dictionary"
 name = "Free Dictionary"
-version = "1.0.0"
+version = "1.0.1"
 runtime = "js"
 entry = "main.js"
 description = "English definitions, phonetics and examples from dictionaryapi.dev."

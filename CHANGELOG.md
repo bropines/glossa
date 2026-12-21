@@ -7,6 +7,15 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Changed
+
+- Removed the bundled ModernMT translator because its public form refuses
+  translation requests. [ModernMT is retiring](https://www.modernmt.com/).
+  Select Lara in Services to use its successor. Glossa does not redirect
+  ModernMT requests to Lara.
+- The Free Dictionary example identifies itself to dictionaryapi.dev and
+  reports access refusals separately from missing words.
+
 ## [0.1.4] - 2026-12-21
 
 ### Added

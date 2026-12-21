@@ -118,7 +118,7 @@ jobs:
             echo "A failure means the service changed, is down, or refuses GitHub's runners. To look at one from your machine:"
             echo
             echo '```'
-            echo 'glossa-cli -v module test --live --case "live:" modules/bundled/<id>'
+            jq -r '.modules[] | select(.status == "fail") | "glossa-cli -v module test --live --case \"live:\" \(.dir | @sh)"' report.json
             echo '```'
             echo
             echo "This issue is rewritten by every failing run and closed by the first run in which everything answers."

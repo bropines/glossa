@@ -52,7 +52,6 @@ the interface language. With a key, the key goes to that service only.
 | Yandex (`yandex-web`) | `translate.yandex.net` | on |
 | DeepL (`deepl-web`) | `oneshot-free.www.deepl.com` | on |
 | Lara (`lara`) | `webapi.laratranslate.com` | on |
-| ModernMT (`modernmt`) | `www.modernmt.com` | on |
 | DeepL API (`deepl`) | `api-free.deepl.com` or `api.deepl.com`, by the kind of key | off (needs a key) |
 | Yandex Cloud (`yandex`) | `translate.api.cloud.yandex.net` | off (needs a key) |
 | LibreTranslate (`libretranslate`) | the server you set; `libretranslate.com` until you set one | off |
@@ -267,7 +266,7 @@ built-in and bundled services as well as to modules:
 disabled = [
   "google", "google-dictionary", "bing", "mymemory", "lingva", "libretranslate",
   "deepl", "deeplx", "yandex", "lens",
-  "yandex-web", "deepl-web", "lara", "modernmt", "multitran", "lingvo-live",
+  "yandex-web", "deepl-web", "lara", "multitran", "lingvo-live",
   "oxford-learners", "wiktionary", "youdao", "dic-academic",
   "translate-academic", "wikipedia", "urban-dictionary",
 ]

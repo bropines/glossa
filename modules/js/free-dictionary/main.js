@@ -20,7 +20,13 @@ function dictionary(req, host) {
   if (!entries) {
     // A timeout under Glossa's own 30 s for a call, so a stall is reported
     // by the service's name.
-    var r = host.fetch("https://api.dictionaryapi.dev/api/v2/entries/en/" + encodeURIComponent(word), { timeout: 15000 });
+    var r = host.fetch("https://api.dictionaryapi.dev/api/v2/entries/en/" + encodeURIComponent(word), {
+      timeout: 15000,
+      headers: { Accept: "application/json", "User-Agent": "Glossa-Free-Dictionary/1.0.1 (+https://github.com/bropines/glossa)" }
+    });
+    if (r.status === 403) {
+      throw new ModuleError("http", "dictionaryapi.dev refused access (HTTP 403). Check access from this network.");
+    }
     if (r.status === 404) throw new ModuleError("not_found", word);
     if (r.status === 429) throw new ModuleError("rate_limited", "dictionaryapi.dev asks to slow down");
     if (!r.ok) throw new ModuleError("http", "dictionaryapi.dev answered " + r.status);

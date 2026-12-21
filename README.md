@@ -195,8 +195,8 @@ described in [Installing](docs/install.md#macos).
 
 **Services**
 
-- **Built in, no key**: Google, Microsoft (Bing), Yandex, DeepL, Lara,
-  ModernMT and MyMemory. With your own key or server: the DeepL and Yandex
+- **Built in, no key**: Google, Microsoft (Bing), Yandex, DeepL, Lara
+  and MyMemory. With your own key or server: the DeepL and Yandex
   Cloud APIs, DeepLX, LibreTranslate, Lingva. When one fails, the next one
   answers.
 - **AI translators**: any number of OpenAI-compatible endpoints (OpenAI,

@@ -39,6 +39,17 @@ from = "de"
 expect = { error = "source_language" }
 
 [[case]]
+name = "access refused is not an unknown word"
+op = "dictionary"
+text = "house"
+from = "en"
+expect = { error = "module", error_contains = "dictionaryapi.dev refused access (HTTP 403)" }
+[[case.http]]
+url = "https://api.dictionaryapi.dev/api/v2/entries/en/house"
+status = 403
+body = "Forbidden"
+
+[[case]]
 name = "a rate limit is typed"
 op = "dictionary"
 text = "slow"
