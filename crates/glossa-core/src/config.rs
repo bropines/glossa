@@ -1174,6 +1174,7 @@ pub struct Advanced {
     /// ([`TERMINAL_RULE_SETS`]); newer ones are added once on load, so a rule
     /// the user deleted stays deleted.
     pub terminal_rules_version: u32,
+    /// Allow Show popup to fall back to clipboard text for an empty selection.
     /// On a Wayland desktop that offers neither the PRIMARY selection nor
     /// the RemoteDesktop portal, the selection cannot be read at all. With
     /// this on, the selection actions then take whatever is on the

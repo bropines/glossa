@@ -72,12 +72,12 @@ struct Item {
 
 /// Open the window for a finished in-place recognition of `image`, which
 /// was captured at `region`.
-pub fn open(app: &mut GlossaApp, image: image::RgbaImage, region: GRect, outcome: Arc<OcrOutcome>) {
+pub fn open(app: &mut GlossaApp, image: image::RgbaImage, region: GRect, outcome: Arc<OcrOutcome>, whole_screen: bool) {
     let (cx, cy) = region.centre();
     let monitor = glossa_platform::window::monitor_at(cx as i32, cy as i32)
         .or_else(|| glossa_platform::window::monitors().into_iter().find(|m| m.is_primary));
     let scale = monitor.as_ref().map(|m| m.desktop_scale()).unwrap_or(1.0);
-    let full_screen = monitor.as_ref().is_some_and(|m| covers(region, m.bounds()));
+    let full_screen = whole_screen || monitor.as_ref().is_some_and(|m| covers(region, m.bounds()));
     let bottom = monitor.map(|m| m.work_area.y + m.work_area.height).unwrap_or(f32::MAX);
     let bar_on_top = !full_screen && region.y + region.height + BAR * scale > bottom;
     tracing::debug!(?region, scale, bar_on_top, blocks = outcome.blocks.len(), "in-place window");
@@ -151,6 +151,7 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     let inner = if st.full_screen { vec2(w, h) } else { vec2(w.max(MIN_WIDTH), h + BAR) };
     let builder = egui::ViewportBuilder::default()
         .with_title(TITLE)
+        .with_fullscreen(app.native_wayland() && st.full_screen)
         .with_decorations(false)
         .with_resizable(false)
         .with_taskbar(false)

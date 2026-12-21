@@ -580,11 +580,12 @@ mod portal_backend {
             if bound.as_ref().map(|(_, b)| b) == Some(&want) {
                 continue;
             }
+            let reuse = bound.is_none();
             close(&mut bound);
             if want.is_empty() {
                 continue;
             }
-            match async_io::block_on(bind(&portal, &want)) {
+            match async_io::block_on(bind(&portal, &want, reuse)) {
                 Ok((session, triggers)) => {
                     let list: Vec<String> = triggers.iter().map(|(id, t)| format!("{id} = {t:?}")).collect();
                     tracing::info!("global shortcuts bound by the desktop: {}", list.join(", "));
@@ -603,9 +604,10 @@ mod portal_backend {
     async fn bind(
         portal: &Portal,
         want: &BTreeMap<Action, String>,
+        reuse: bool,
     ) -> Result<(OwnedObjectPath, Vec<(String, String)>), PortalError> {
         let session = portal.create_shortcuts_session().await?;
-        match portal.bind_shortcuts(&session.as_ref(), &shortcuts(want), BIND_TIMEOUT).await {
+        match portal.bind_shortcuts(&session.as_ref(), &shortcuts(want), reuse, BIND_TIMEOUT).await {
             Ok(triggers) => Ok((session, triggers)),
             Err(e) => {
                 portal.close_session(&session.as_ref()).await;

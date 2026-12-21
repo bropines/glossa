@@ -83,6 +83,7 @@ pub struct OcrState {
 
 /// A recognition running after the overlay closed: copy mode, or in place.
 pub struct Background {
+    whole_screen: bool,
     job: u64,
     in_place: bool,
     region: GRect,
@@ -102,6 +103,9 @@ pub fn begin(app: &mut GlossaApp, action: Action, image: image::RgbaImage, origi
             None => GRect::new(origin.0 as f32, origin.1 as f32, image.width() as f32, image.height() as f32),
         };
         start_in_place(app, image, region, app.cfg.ocr.language);
+        if let Some(bg) = &mut app.ocr_background {
+            bg.whole_screen = true;
+        }
         return;
     }
     let scale = glossa_platform::window::monitor_at(origin.0, origin.1)
@@ -226,7 +230,7 @@ fn background_done(
     }
     app.notice = None;
     match bg.crop {
-        Some(crop) if !o.blocks.is_empty() => crate::inplace::open(app, crop, bg.region, o),
+        Some(crop) if !o.blocks.is_empty() => crate::inplace::open(app, crop, bg.region, o, bg.whole_screen),
         _ => {
             // Nothing with a place to paint on (an engine that gives text
             // only): show the translation in the popup instead.
@@ -301,6 +305,8 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     let (w, h) = (st.image.width() as f32 / st.scale, st.image.height() as f32 / st.scale);
     let builder = egui::ViewportBuilder::default()
         .with_title(TITLE)
+        // Mutter positions ordinary windows below its panel, clipping the last rows.
+        .with_fullscreen(app.native_wayland())
         .with_decorations(false)
         .with_taskbar(false)
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
@@ -535,9 +541,14 @@ fn start_background(app: &mut GlossaApp, crop: image::RgbaImage, region: GRect, 
         ..Default::default()
     };
     let job = app.engine.recognize_async_with(Slot::Ocr, png, opts);
-    app.ocr_background = Some(Background { job, in_place, region, crop: in_place.then_some(crop) });
-    let m = app.t("msg.recognizing");
-    notice(app, region, m, None, false, true);
+    app.ocr_background =
+        Some(Background { whole_screen: false, job, in_place, region, crop: in_place.then_some(crop) });
+    // On KWin, mapping a notice while the selector releases its Wayland data
+    // device can disconnect the client. Show only the final result there.
+    if !app.native_wayland() {
+        let m = app.t("msg.recognizing");
+        notice(app, region, m, None, false, true);
+    }
 }
 
 /// Translate a picture already captured (the result window's) in place.

@@ -247,6 +247,7 @@ fn grab_screen(app: &mut GlossaApp, action: Action) {
 /// Capture the monitor under the pointer (the primary one when the pointer
 /// cannot be told), for translating everything on it in place.
 fn grab_monitor(app: &mut GlossaApp, action: Action) {
+    let wayland = glossa_platform::Session::detect().is_wayland();
     let tx = app.tasks_tx.clone();
     let ctx = app.ctx.clone();
     std::thread::spawn(move || {
@@ -260,6 +261,13 @@ fn grab_monitor(app: &mut GlossaApp, action: Action) {
         let task = match monitor {
             Some(m) => match glossa_platform::capture::capture_rect(m.bounds()) {
                 Ok(image) => Task::Screenshot { action, image, origin: (m.x, m.y), error: None },
+                Err(e) => {
+                    Task::Screenshot { action, image: image::RgbaImage::new(1, 1), origin: (0, 0), error: Some(e) }
+                }
+            },
+            // The Wayland portal can supply one image even without monitor enumeration.
+            None if wayland => match glossa_platform::capture::capture_virtual_desktop() {
+                Ok((image, x, y)) => Task::Screenshot { action, image, origin: (x, y), error: None },
                 Err(e) => {
                     Task::Screenshot { action, image: image::RgbaImage::new(1, 1), origin: (0, 0), error: Some(e) }
                 }
@@ -282,8 +290,8 @@ pub fn on_task(app: &mut GlossaApp, task: Task) {
             (Some(t), _) => with_selection(app, action, t, cursor),
             (None, Some(e)) => app.report(&e),
             (None, None) => {
-                // Nothing selected: the classic fallback was the clipboard.
-                if action == Action::ShowPopup {
+                // The clipboard may contain unrelated private text.
+                if action == Action::ShowPopup && app.cfg.advanced.clipboard_as_selection {
                     if let Some(clip) = app.clipboard_text() {
                         crate::popup::open(app, clip, cursor);
                         return;

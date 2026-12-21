@@ -25,6 +25,16 @@ the notes of its GitHub release.
 
 ### Fixed
 
+- Show popup no longer translates old clipboard text for an empty selection
+  unless `advanced.clipboard_as_selection` is enabled. This also applies
+  when a Wayland copy produces no new text.
+- On Wayland, Glossa checks the desktop's saved
+  shortcuts on startup to avoid reopening Plasma settings and confirms
+  bindings on GNOME 48. Screen selection covers the GNOME panel.
+  Where Wayland cannot list monitors, whole-screen translation uses the
+  desktop image returned by the portal, which can include multiple displays.
+  OCR skips its progress window on native Wayland to avoid a crash when
+  Plasma switches windows.
 - Linux portable archives preserve the executable bit on `install.sh`.
 - On native Wayland, closing to the tray and starting hidden allow both
   the main window and translation popup to open again. The Russian popup

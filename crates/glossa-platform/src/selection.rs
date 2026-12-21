@@ -190,7 +190,8 @@ fn unix_capture(opts: &CaptureOptions) -> Result<Option<String>> {
             // No readable PRIMARY: copy through the RemoteDesktop portal.
             if opts.copy_action != CopyAction::AccessibilityOnly {
                 match wayland_copy(&mut cb, opts) {
-                    Ok(text) => return Ok(text),
+                    Ok(Some(text)) => return Ok(Some(text)),
+                    Ok(None) => {}
                     Err(e) => tracing::debug!("no copy through the desktop portal: {e}"),
                 }
             }
@@ -208,19 +209,21 @@ fn unix_capture(opts: &CaptureOptions) -> Result<Option<String>> {
 /// the portal could not send the keys (nothing was changed then).
 #[cfg(not(any(windows, target_os = "macos")))]
 fn wayland_copy(cb: &mut crate::clipboard::Clipboard, opts: &CaptureOptions) -> Result<Option<String>> {
+    // Give the user time to release the shortcut's Shift key. On Wayland we
+    // cannot query physical modifiers, and GTK treats Ctrl+Shift+C differently.
+    std::thread::sleep(Duration::from_millis(150));
     let snapshot = cb.snapshot();
     let before = cb.get_text();
     crate::input::send_copy(opts.copy_action)?;
     // The clipboard has no change counter here: wait for its text to change.
-    // A selection equal to what was already copied reads as that text.
+    // Unchanged text could be unrelated private data. Only last_resort may use it.
     let deadline = Instant::now() + Duration::from_millis(opts.wait_ms);
     let mut text = None;
     wait_until(deadline, || {
         text = cb.get_text().filter(|t| Some(t) != before.as_ref());
         text.is_some()
     });
-    let text = text.or(before);
-    if opts.restore_clipboard {
+    if text.is_some() && opts.restore_clipboard {
         if let Err(e) = cb.restore(&snapshot) {
             tracing::warn!("could not restore the clipboard after copying: {e}");
         }

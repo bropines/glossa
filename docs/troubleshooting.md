@@ -225,8 +225,18 @@ Where there is no shortcut portal (Sway and other wlroots compositors,
 GNOME before 48), bind a key in the compositor's own settings to a
 command that calls Glossa:
 [Control API, binding hotkeys](control-api.md#binding-hotkeys-to-it).
-Where the highlighted text cannot be read, copy it with Ctrl+C first;
-Glossa then uses the clipboard.
+If the selection cannot be read, paste the text into the main window.
+Glossa only falls back to existing clipboard text when
+`advanced.clipboard_as_selection` is enabled.
+
+GNOME needs an AppIndicator extension for the tray. If Plasma 6.3 cancels
+capture immediately without a dialog, check that the pictures directory
+exists (`xdg-user-dir PICTURES`, or `~/Pictures` without that tool).
+Create the missing directory and try again.
+
+When Wayland cannot list monitors, whole-screen translation uses the portal
+image, which may contain multiple displays. Use region translation to send
+only a selected part of the screenshot.
 
 A click on the tray icon always opens the menu on Linux: indicators do
 not report clicks.

@@ -336,6 +336,25 @@ mod imp {
         where
             B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType,
         {
+            let (code, results) = self.raw_request(interface, method, body, token, timeout).await?;
+            match code {
+                0 => Ok(results),
+                1 => Err(PortalError::Cancelled),
+                _ => Err(PortalError::Failed(format!("{method} was refused"))),
+            }
+        }
+
+        async fn raw_request<B>(
+            &self,
+            interface: &str,
+            method: &str,
+            body: &B,
+            token: &str,
+            timeout: Duration,
+        ) -> Result<(u32, HashMap<String, OwnedValue>), PortalError>
+        where
+            B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType,
+        {
             let expected = self.request_path(token);
             let mut responses = self.response_stream(&expected).await?;
             let reply = self
@@ -366,12 +385,7 @@ mod imp {
                     return Err(failed(format!("no answer to {method} in {} s", timeout.as_secs())));
                 }
             };
-            let (code, results): (u32, HashMap<String, OwnedValue>) = message.body().deserialize().map_err(failed)?;
-            match code {
-                0 => Ok(results),
-                1 => Err(PortalError::Cancelled),
-                _ => Err(PortalError::Failed(format!("{method} was refused"))),
-            }
+            message.body().deserialize().map_err(failed)
         }
 
         /// A full-screen screenshot without a dialog (`interactive` false);
@@ -406,6 +420,15 @@ mod imp {
             Ok(handle)
         }
 
+        async fn list_shortcuts(&self, session: &ObjectPath<'_>) -> Result<Vec<(String, String)>, PortalError> {
+            let token = new_token();
+            let mut options = Options::new();
+            options.insert("handle_token", Value::from(token.as_str()));
+            let mut results =
+                self.request(GLOBAL_SHORTCUTS, "ListShortcuts", &(session, options), &token, CALL_TIMEOUT).await?;
+            Ok(results.remove("shortcuts").map(bound_triggers).unwrap_or_default())
+        }
+
         /// Ask the desktop to bind `shortcuts` in `session`. The desktop may
         /// show a dialog first, hence the long timeout. Answers the triggers
         /// as the desktop describes them, per id.
@@ -413,12 +436,37 @@ mod imp {
             &self,
             session: &ObjectPath<'_>,
             shortcuts: &[Shortcut],
+            reuse: bool,
             timeout: Duration,
         ) -> Result<Vec<(String, String)>, PortalError> {
+            // Plasma opens System Settings on every bind, even for an unchanged set.
+            if reuse {
+                if let Ok(saved) = self.list_shortcuts(session).await {
+                    if same_shortcuts(shortcuts, &saved) {
+                        return Ok(saved);
+                    }
+                }
+            }
             let token = new_token();
             let body = bind_body(session, shortcuts, &token);
-            let mut results = self.request(GLOBAL_SHORTCUTS, "BindShortcuts", &body, &token, timeout).await?;
-            Ok(results.remove("shortcuts").map(bound_triggers).unwrap_or_default())
+            let (code, mut results) =
+                self.raw_request(GLOBAL_SHORTCUTS, "BindShortcuts", &body, &token, timeout).await?;
+            let reply = results.remove("shortcuts").map(bound_triggers).unwrap_or_default();
+            if code == 0 {
+                return Ok(reply);
+            }
+            if code == 1 {
+                return Err(PortalError::Cancelled);
+            }
+            // GNOME 48 can report 2 after approval. Require independent confirmation
+            // from the same session before keeping any bindings alive.
+            if code == 2 && has_trigger(shortcuts, &reply) {
+                let saved = self.list_shortcuts(session).await?;
+                if has_trigger(shortcuts, &saved) {
+                    return Ok(saved);
+                }
+            }
+            Err(failed("BindShortcuts was refused"))
         }
 
         /// Start a RemoteDesktop session with a keyboard: create it, ask for
@@ -724,6 +772,25 @@ mod imp {
                 (id, trigger)
             })
             .collect()
+    }
+
+    fn same_shortcuts(want: &[Shortcut], saved: &[(String, String)]) -> bool {
+        !want.is_empty() && want.len() == saved.len() && want.iter().all(|s| saved.iter().any(|(id, _)| id == &s.id))
+    }
+
+    fn has_trigger(want: &[Shortcut], saved: &[(String, String)]) -> bool {
+        saved.iter().any(|(id, t)| !t.trim().is_empty() && want.iter().any(|s| &s.id == id))
+    }
+
+    #[test]
+    fn shortcut_confirmation_needs_a_requested_id_and_trigger() {
+        let want = [Shortcut { id: "popup".into(), description: String::new(), preferred_trigger: None }];
+        let saved = [("popup".into(), "Ctrl+Q".into())];
+        assert!(same_shortcuts(&want, &saved));
+        assert!(has_trigger(&want, &saved));
+        assert!(!same_shortcuts(&want, &[]));
+        assert!(!has_trigger(&want, &[("popup".into(), String::new())]));
+        assert!(!has_trigger(&want, &[("other".into(), "Ctrl+Q".into())]));
     }
 
     /// An `Activated(o session_handle, s shortcut_id, t timestamp, a{sv} options)`
