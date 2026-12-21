@@ -7,6 +7,12 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, hide dropdown windows before releasing their drawing surfaces
+  to avoid a white flash on dismissal.
+- Buttons, closed dropdowns and group headings now follow window transparency.
+
 ## [0.1.4] - 2026-12-21
 
 ### Added

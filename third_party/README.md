@@ -11,6 +11,8 @@ tag (the crate on crates.io comes without them); copy the new tag's when
 upgrading. Unchanged except for these fixes, marked `Glossa patch` in the
 source:
 
+- Both native renderers hide taskbar-less Windows viewports before dropping
+  their surfaces to prevent a white flash when a dropdown closes.
 - `src/epi.rs` and both native renderers expose `App::present_root`.
   On Wayland Glossa keeps the root unmapped and presents immediate windows
   for both the main view and the popup. This keeps the event loop usable

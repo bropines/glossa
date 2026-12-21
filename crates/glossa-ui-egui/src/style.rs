@@ -161,6 +161,11 @@ impl Look {
         c(self.theme.ai)
     }
 
+    /// Leave enough contrast to distinguish controls on a clear backdrop.
+    pub fn control_fill(&self, colour: Color) -> Color32 {
+        c(colour).gamma_multiply((f32::from(self.window_back().a()) / 255.0).max(0.45))
+    }
+
     pub fn edit_back(&self) -> Color32 {
         c(self.theme.edit.normal.back).gamma_multiply(self.window_alpha.max(0.3))
     }
@@ -192,8 +197,8 @@ impl Look {
         };
         v.extreme_bg_color = c(t.edit.normal.back);
         v.text_edit_bg_color = Some(c(t.edit.normal.back));
-        v.faint_bg_color = c(t.window.client_back);
-        v.code_bg_color = c(t.window.client_back);
+        v.faint_bg_color = self.control_fill(t.window.client_back);
+        v.code_bg_color = v.faint_bg_color;
         v.hyperlink_color = c(t.link);
         v.error_fg_color = c(t.error);
         v.warn_fg_color = c(t.warning);
@@ -214,8 +219,8 @@ impl Look {
 
         let set = |w: &mut egui::style::WidgetVisuals, state: WidgetState| {
             let b = t.button.get(state);
-            w.bg_fill = c(b.back());
-            w.weak_bg_fill = c(b.back());
+            w.bg_fill = self.control_fill(b.back());
+            w.weak_bg_fill = w.bg_fill;
             w.bg_stroke = Stroke::new(t.metrics.border_width, c(b.border));
             w.fg_stroke = Stroke::new(1.0, c(b.text));
             w.corner_radius = radius;
@@ -243,7 +248,6 @@ impl Look {
             v.panel_fill = v.panel_fill.gamma_multiply(a);
             v.extreme_bg_color = v.extreme_bg_color.gamma_multiply(a.max(0.3));
             v.text_edit_bg_color = v.text_edit_bg_color.map(|c| c.gamma_multiply(a.max(0.3)));
-            v.faint_bg_color = v.faint_bg_color.gamma_multiply(a);
         }
         let fluent = t.metrics.controls == ControlStyle::Fluent;
         let mac = t.metrics.controls == ControlStyle::Mac;
@@ -455,6 +459,31 @@ mod tests {
             Look::new(theme, &cfg).apply(&ctx, 1.0);
             let weak = ctx.global_style().visuals.weak_text_color.expect("set by the theme");
             assert_eq!(weak.a(), 255, "{name}");
+        }
+    }
+
+    #[test]
+    fn controls_follow_window_transparency_without_fading_text() {
+        use glossa_core::theme::builtin::*;
+        let classic = Theme::from_classic_value(&serde_json::json!({
+            "Window": {"Normal": {"Back": "20", "Text": "bb"}},
+            "Button": {"Normal": {"BackTop": "57", "BackBottom": "57", "Text": "bb"}}
+        }))
+        .unwrap();
+        for theme in [glossa_dark(), glossa_light(), fluent_dark(), fluent_light(), mac_dark(), mac_light(), classic] {
+            let mut cfg = glossa_core::Config::default();
+            cfg.appearance.backdrop = Backdrop::None;
+            cfg.appearance.window_transparency = 60;
+            let ctx = egui::Context::default();
+            let look = Look::new(theme, &cfg);
+            look.apply(&ctx, 1.0);
+            let style = ctx.global_style();
+            let w = &style.visuals.widgets;
+            for state in [&w.inactive, &w.hovered, &w.active, &w.open] {
+                assert!(state.weak_bg_fill.a() < 255);
+                assert_eq!(state.fg_stroke.color.a(), 255);
+            }
+            assert_eq!(style.visuals.window_fill.a(), 255);
         }
     }
 

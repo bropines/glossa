@@ -69,7 +69,7 @@ pub fn service_tab(ui: &mut Ui, look: &Look, id: &str, name: &str, selected: boo
         };
         let b = look.theme.button.get(state);
         let p = ui.painter();
-        p.rect_filled(rect, look.theme.metrics.button_radius, c(b.back()));
+        p.rect_filled(rect, look.theme.metrics.button_radius, look.control_fill(b.back()));
         if selected {
             p.line_segment(
                 [rect.left_bottom() + vec2(2.0, -1.0), rect.right_bottom() + vec2(-2.0, -1.0)],
@@ -370,7 +370,7 @@ pub fn icon_toggle(ui: &mut Ui, look: &Look, icon: crate::icons::Icon, value: &m
         WidgetState::Normal
     };
     let b = look.theme.button.get(state);
-    ui.painter().rect_filled(rect, look.theme.metrics.button_radius, c(b.back()));
+    ui.painter().rect_filled(rect, look.theme.metrics.button_radius, look.control_fill(b.back()));
     if *value {
         ui.painter().rect_stroke(
             rect,
@@ -389,14 +389,14 @@ pub fn icon_toggle(ui: &mut Ui, look: &Look, icon: crate::icons::Icon, value: &m
 pub fn group<R>(ui: &mut Ui, look: &Look, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.add_space(4.0);
     let frame = egui::Frame::new()
-        .stroke(egui::Stroke::new(1.0, c(look.theme.window.group_box)))
+        .stroke(egui::Stroke::new(1.0, egui::Color32::TRANSPARENT))
         .corner_radius(look.theme.metrics.button_radius)
         .inner_margin(egui::Margin { left: 10, right: 10, top: 14, bottom: 8 });
     let resp = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         add(ui)
     });
-    // The title sits on the top border, over a patch of background.
+    // Leave a gap in the border so the title needs no opaque backing.
     let rect = resp.response.rect;
     let galley = ui.painter().layout_no_wrap(
         title.to_owned(),
@@ -404,11 +404,22 @@ pub fn group<R>(ui: &mut Ui, look: &Look, title: &str, add: impl FnOnce(&mut Ui)
         look.text(),
     );
     let pos = rect.left_top() + vec2(10.0, -galley.size().y / 2.0);
-    ui.painter().rect_filled(
-        egui::Rect::from_min_size(pos - vec2(4.0, 0.0), galley.size() + vec2(8.0, 0.0)),
-        0.0,
-        c(look.theme.window.back),
-    );
+    let mut left = rect.expand(1.0);
+    let mut right = left;
+    let mut below = left;
+    left.max.x = pos.x - 4.0;
+    right.min.x = (pos.x + galley.size().x + 4.0).min(rect.right() - 3.0);
+    below.min.x = left.max.x;
+    below.max.x = right.min.x;
+    below.min.y = rect.top() + 2.0;
+    for clip in [left, right, below] {
+        ui.painter().with_clip_rect(clip).rect_stroke(
+            rect,
+            look.theme.metrics.button_radius,
+            egui::Stroke::new(1.0, c(look.theme.window.group_box)),
+            egui::StrokeKind::Inside,
+        );
+    }
     ui.painter().galley(pos, galley, look.text());
     resp.inner
 }

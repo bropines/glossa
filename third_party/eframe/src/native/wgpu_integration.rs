@@ -121,6 +121,14 @@ pub struct Viewport {
 
 impl Drop for Viewport {
     fn drop(&mut self) {
+        // Glossa patch: the renderer may release its surface before Windows
+        // destroys the popup HWND, exposing a white frame underneath.
+        #[cfg(windows)]
+        if self.builder.taskbar == Some(false) {
+            if let Some(window) = &self.window {
+                window.set_visible(false);
+            }
+        }
         // Avoid debug panic when dropping unapplied deltas on teardown
         self.pending_delta.clear();
     }
