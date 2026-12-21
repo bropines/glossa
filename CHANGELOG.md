@@ -7,6 +7,12 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Added
+
+- Install the latest stable release with one command on Windows or Linux.
+  Both installers check the download against the release checksums. The
+  Linux installer adds menu and command-line entries without root access.
+
 ### Changed
 
 - The Windows installer follows the system light or dark theme with Inno
@@ -15,6 +21,7 @@ the notes of its GitHub release.
 
 ### Fixed
 
+- Linux portable archives preserve the executable bit on `install.sh`.
 - On native Wayland, closing to the tray and starting hidden allow both
   the main window and translation popup to open again. The Russian popup
   title now uses words for the language direction. Popups resize after a late

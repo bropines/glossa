@@ -92,6 +92,28 @@
 
 ## Getting started
 
+### Install with one command
+
+These commands run the project's installer script and check the downloaded
+release against its SHA-256 checksum. Review the [Windows](scripts/install.ps1)
+or [Linux](scripts/install.sh) script first. From a checkout, run
+`& ./scripts/install.ps1` or `sh scripts/install.sh` directly.
+
+Windows PowerShell, for the current user or an existing installation:
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/bropines/glossa/main/scripts/install.ps1)))
+```
+
+Linux, without root, on a desktop with the [required libraries](docs/install.md#system-requirements):
+
+```sh
+installer=$(curl -fsSL https://raw.githubusercontent.com/bropines/glossa/main/scripts/install.sh) && sh -c "$installer"
+```
+
+See [installation details](docs/install.md#one-command-installation) for
+offline use, updates, removal and the Windows portable option.
+
 ### Download
 
 Take the file for your system from the

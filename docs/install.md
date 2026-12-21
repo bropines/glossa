@@ -29,8 +29,8 @@ code-signed: see the first-launch warnings below.
 Every package carries `THIRD-PARTY-NOTICES.txt`, the licences of the
 libraries inside the programs; *About Glossa* links to it.
 
-The Linux builds have not been tried on real hardware yet: they are built
-and smoke-tested by the release workflow only. Reports are welcome.
+Linux x86_64 has been tested on X11 and Wayland in virtual machines.
+Reports from physical desktops are welcome.
 
 `Bropines.Glossa*.yaml` and `glossa.json` are winget and Scoop manifests (see
 [below](#winget-and-scoop)).
@@ -42,6 +42,7 @@ installer or portable copy:
   <img src="images/downloads.svg" alt="Which download to take: the system, then the processor, then an installer or a portable copy" width="760">
 </p>
 
+- [One-command installation](#one-command-installation)
 - [System requirements](#system-requirements)
 - [Windows](#windows): [the installer](#the-installer),
   [the portable archive](#the-portable-archive),
@@ -64,7 +65,7 @@ else is built or tested.
 |---|---|---|---|
 | Windows | 10 and 11 (the installer refuses older versions) | x86_64; arm64 | x86_64 is used daily by the author. The arm64 build has not been run on ARM hardware yet. |
 | macOS | 11 or later on Apple silicon; 10.15 or later on Intel | arm64; x86_64 | Early testing, on Apple silicon. Run under Rosetta on Apple silicon, the Intel build's Apple Vision engine reads only Latin text, so take the arm64 build there. |
-| Linux | Debian 12, Ubuntu 22.04 and distributions of that age or newer, with GTK 3 | x86_64; arm64 | Built and smoke-tested by the release workflow only; not tried on real hardware. |
+| Linux | Debian 12, Ubuntu 22.04 and distributions of that age or newer, with GTK 3 | x86_64; arm64 | Tested in virtual machines on x86_64. Physical hardware remains untested. |
 
 There are no 32-bit builds, and none for Windows 7 or 8.
 
@@ -96,6 +97,34 @@ There are no 32-bit builds, and none for Windows 7 or 8.
   offline.
 - **Rights.** No administrator rights, except to install for all users on
   Windows or a `.deb` on Linux.
+
+## One-command installation
+
+The [quick commands](../README.md#install-with-one-command) run code from
+the main branch. From a checkout the equivalent commands are
+`& ./scripts/install.ps1` in PowerShell and `sh scripts/install.sh` on Linux.
+Both select x86_64 or arm64, read SHA256SUMS from the latest public stable
+release and verify that version's download. The checksum detects damaged
+downloads. It comes from the same source as the package.
+
+- **Windows.** Setup runs unattended for the current user. Existing installs
+  retain their scope, so a machine-wide upgrade prompts for elevation.
+  A newer installed version blocks a downgrade. Use `-VerifyOnly` to check
+  the download without installing it. Use `-PortableDir C:\GlossaPortable`
+  to unpack into a new folder instead. For offline use add
+  `-SourceDir C:\Release` with SHA256SUMS and the corresponding EXE or ZIP.
+- **Linux.** The script needs curl for downloads, GNU tar, gzip, awk, sed,
+  coreutils and the [desktop libraries](#the-archive). It installs under
+  `~/.local/opt/glossa`, creates menu and icon entries, and links both
+  commands into `~/.local/bin`. Add that folder to PATH if needed.
+  Settings stay in the normal XDG folders. Rerun the command to switch
+  to the latest release. Earlier versions remain in the installation
+  folder. For offline use run `sh scripts/install.sh /path/to/release`
+  with SHA256SUMS and the Linux portable archive there. For automatic
+  dependency installation use the [Debian package](#debian-and-ubuntu).
+  To remove this user install, remove its two links, its installation
+  folder and the menu entry and icon described under
+  [removal](#removing-glossa-completely).
 
 ## Windows
 
@@ -162,8 +191,8 @@ bucket**: `winget install Bropines.Glossa` and `scoop install glossa` do
 not find it. What exists is a manifest for each, attached to every release
 with that release's URLs and checksums, which both tools can use directly:
 
-- **Scoop**: `scoop install https://github.com/bropines/glossa/releases/download/v1.2.3/glossa.json`
-  (put the release's tag in place of `v1.2.3`). It installs the portable
+- **Scoop**: `scoop install https://github.com/bropines/glossa/releases/latest/download/glossa.json`
+  installs the portable
   archive for your processor, keeps its `data` folder across updates, and
   puts `glossa-cli` on the `PATH`. Installed from a URL, Scoop has no
   bucket to learn about later versions from: install the next release's
@@ -174,7 +203,8 @@ with that release's URLs and checksums, which both tools can use directly:
   it once: `winget settings --enable LocalManifestFiles`. The manifests
   have not been submitted to
   [winget-pkgs](https://github.com/microsoft/winget-pkgs) yet (they would
-  go under `manifests/b/Bropines/Glossa/<version>/`).
+  go under `manifests/b/Bropines/Glossa/<version>/`). See the
+  [submission checklist](../packaging/winget/README.md).
 
 ## macOS
 
@@ -265,7 +295,7 @@ published beside it.
 
 ### The archive
 
-Unpack the `-portable.tar.gz` anywhere and run `./glossa`; `./install.sh`
+Unpack the `-portable.tar.gz` anywhere and run `./glossa`. Running `sh ./install.sh`
 adds it to your application menu. It needs the same libraries as the
 AppImage, and `libxkbcommon-x11` from the system as well
 (`libxkbcommon-x11-0` on Debian and Ubuntu, `libxkbcommon-x11` on Fedora):

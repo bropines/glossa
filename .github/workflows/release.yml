@@ -221,6 +221,7 @@ jobs:
           # user (desktops and the portal's shortcut settings name the app
           # from it).
           cp assets/linux/io.github.bropines.Glossa.desktop assets/linux/install.sh "dist/$NAME/"
+          chmod +x "dist/$NAME/install.sh"
           cp assets/icons/glossa.png "dist/$NAME/glossa.png"
           # Next to the executable, modules/ is a live module folder that
           # Glossa scans; the examples go under examples/ so they do not
@@ -229,6 +230,14 @@ jobs:
           cp -r sdk/python "dist/$NAME/sdk/"
           find "dist/$NAME" -name __pycache__ -prune -exec rm -rf {} +
           tar -C dist -czf "dist/$NAME-portable.tar.gz" "$NAME"
+          smoke=$(mktemp -d)
+          tar -xzf "dist/$NAME-portable.tar.gz" -C "$smoke"
+          XDG_DATA_HOME="$smoke/menu" "$smoke/$NAME/install.sh"
+          test -s "$smoke/menu/applications/io.github.bropines.Glossa.desktop"
+          test -s "$smoke/menu/icons/hicolor/256x256/apps/io.github.bropines.Glossa.png"
+          if [[ "${{ matrix.arch }}" == x86_64 && "$VERSION" != *-* ]]; then
+            sh scripts/install-test.sh "dist/$NAME-portable.tar.gz"
+          fi
       # dpkg-shlibdeps (dpkg-dev, from build-essential) reads the library
       # dependencies off the binaries built on this Debian 12.
       - name: Debian package
@@ -404,6 +413,9 @@ jobs:
         if: matrix.arch == 'x86_64'
         shell: pwsh
         run: |
+          if ($env:VERSION -notlike '*-*') {
+            & ./scripts/install-test.ps1 -Archive "dist/$env:NAME-portable.zip"
+          }
           $dir = "$env:RUNNER_TEMP\glossa-installed"
           $p = Start-Process "dist\$env:NAME-setup.exe" -Wait -PassThru `
             -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$dir`""
