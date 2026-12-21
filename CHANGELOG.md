@@ -7,6 +7,8 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-21
+
 ### Added
 
 - A standalone GPUI popup experiment for Windows and Linux is available
@@ -33,6 +35,11 @@ the notes of its GitHub release.
   large window or briefly showing the main window when waking from the tray.
 - Windows: opening the main window after a popup with the GPU renderer
   could hang while looking up the window for Snap Layouts.
+
+### Security
+
+- Updated serde_json to 1.0.157 in the workspace and the two module
+  programs to address RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 
 ## [0.1.3] - 2026-11-29
 
