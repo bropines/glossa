@@ -39,6 +39,7 @@ pub fn perform(app: &mut GlossaApp, action: Action, text: Option<String>) {
                 app.translate_main();
             }
             app.show_main();
+            glossa_platform::window::activate_main();
         }
         Action::ShowOptions => crate::options::open(app),
         Action::ShowDictionary => crate::dictionary::open(app, text),

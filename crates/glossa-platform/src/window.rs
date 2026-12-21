@@ -10,6 +10,17 @@
 
 use glossa_core::ocr::Rect;
 
+#[cfg(target_os = "linux")]
+mod x11focus;
+
+/// Ask the window manager to honour an explicit request to show Glossa.
+pub fn activate_main() {
+    #[cfg(target_os = "linux")]
+    if matches!(crate::Session::detect().display, crate::DisplayServer::X11) {
+        x11focus::activate_main();
+    }
+}
+
 /// The window the user is working in.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WindowInfo {

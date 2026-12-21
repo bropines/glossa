@@ -7,14 +7,6 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
-### Fixed
-
-- When Wayland cannot read PRIMARY, wait for the shortcut release before
-  asking the portal to copy, so held modifiers interfere less often.
-- On KDE X11, ignore stale clipboard text that Klipper puts back into
-  PRIMARY when a selection is cleared. Explicit clipboard actions and
-  `advanced.clipboard_as_selection` remain available.
-
 ## [0.1.4] - 2026-12-21
 
 ### Added
@@ -33,6 +25,13 @@ the notes of its GitHub release.
 
 ### Fixed
 
+- When opening Glossa from a shortcut on X11, include the X server time
+  so KWin can raise the main window.
+- When Wayland cannot read PRIMARY, wait for the shortcut release before
+  asking the portal to copy, so held modifiers interfere less often.
+- On KDE X11, ignore stale clipboard text that Klipper puts back into
+  PRIMARY when a selection is cleared. Explicit clipboard actions and
+  `advanced.clipboard_as_selection` remain available.
 - Show popup no longer translates old clipboard text for an empty selection
   unless `advanced.clipboard_as_selection` is enabled. This also applies
   when a Wayland copy produces no new text.
