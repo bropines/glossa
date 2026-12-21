@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 # Template: fill-manifests.sh fills in the version, URL and checksum.
 # The installer is packaging/windows/glossa.iss.
 PackageIdentifier: Bropines.Glossa
@@ -8,8 +8,6 @@ MinimumOSVersion: 10.0.0.0
 UpgradeBehavior: install
 # The installer's AppId; Windows lists the program under this key.
 ProductCode: '{6101466B-422B-46CE-9B38-3DE5D1C61D58}_is1'
-Commands:
-  - glossa-cli
 Installers:
   - Architecture: x64
     Scope: user
@@ -38,4 +36,4 @@ Installers:
     InstallerSwitches:
       Custom: /ALLUSERS
 ManifestType: installer
-ManifestVersion: 1.9.0
+ManifestVersion: 1.28.0

@@ -16,9 +16,9 @@ complete, use the [direct installer](../../docs/install.md#one-command-installat
    scopes and the matching Inno uninstall key. Inside a disposable test
    system where local manifests are enabled, use
    `winget install --manifest <directory> --scope user` and repeat with
-   `--scope machine` on a fresh system. Verify that `glossa-cli --version`
-   works in a new terminal, upgrades preserve settings, and uninstall
-   removes the installed binaries.
+   `--scope machine` on a fresh system. Run `glossa-cli.exe --version` from the
+   installation directory. Setup does not add it to PATH. Check that
+   upgrades preserve settings and uninstall removes the installed binaries.
 3. After maintainer approval, fork the community repository and submit
    a pull request containing just the three manifests to
    [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) under
