@@ -15,6 +15,11 @@ use glossa_core::ocr::Rect as GRect;
 
 use crate::app::GlossaApp;
 
+pub fn routine(error: &glossa_core::Error) -> bool {
+    use glossa_core::Error;
+    matches!(error, Error::EmptyInput | Error::NoTextRecognised | Error::SameLanguage)
+}
+
 const TITLE: &str = "Glossa notice";
 /// How long a notice stays. An error stays long enough to be read, which
 /// depends on how much there is to read: see [`error_life`].
@@ -128,12 +133,15 @@ pub fn draw(app: &mut GlossaApp, ctx: &egui::Context) {
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
         .with_position(pos)
         .with_inner_size(size);
+    // A translucent notice over the source text is unreadable without blur.
+    let blurred = app.child_blurred(TITLE);
+    let fill = if blurred { look.popup_fill(&app.cfg.appearance.popup, true) } else { look.popup_back.to_opaque() };
     let mut dismissed = false;
     let (preview, error, busy) = (n.preview.clone(), n.error, n.busy);
     let radius = look.theme.metrics.overlay_radius.max(look.theme.metrics.button_radius).clamp(4.0, 12.0);
     ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(TITLE), builder, |ui, _| {
         let frame = egui::Frame::new()
-            .fill(look.popup_back)
+            .fill(fill)
             .stroke(egui::Stroke::new(1.0, if error { look.error() } else { look.accent() }))
             .corner_radius(radius)
             .inner_margin(egui::Margin::symmetric(margin.x as i8, margin.y as i8));
@@ -152,6 +160,8 @@ pub fn draw(app: &mut GlossaApp, ctx: &egui::Context) {
         });
     });
     keep_from_activating(app);
+    app.child_backdrop(TITLE, true);
+    app.round_child(TITLE, radius);
     app.float_child(TITLE);
     if dismissed {
         app.notice = None;
@@ -199,6 +209,16 @@ mod tests {
         assert_eq!(notice_pos(GRect::new(100.0, 950.0, 300.0, 50.0), size, work), pos2(100.0, 878.0));
         // Too close to the right edge: pulled in.
         assert_eq!(notice_pos(GRect::new(1800.0, 100.0, 100.0, 50.0), size, work).x, 1580.0);
+    }
+
+    #[test]
+    fn only_empty_input_and_matching_languages_are_optional() {
+        use glossa_core::Error;
+        assert!(routine(&Error::EmptyInput));
+        assert!(routine(&Error::NoTextRecognised));
+        assert!(routine(&Error::SameLanguage));
+        assert!(!routine(&Error::NoProvider("translation")));
+        assert!(!routine(&Error::Network("offline".into())));
     }
 
     #[test]

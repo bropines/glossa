@@ -130,6 +130,9 @@ pub struct General {
     /// Recently used directions, newest first, for the quick-pick menu.
     pub recent_pairs: Vec<LangPair>,
 
+    /// Suppress routine empty selection, empty OCR and same-language notices.
+    #[serde(default)]
+    pub hide_empty_notices: bool,
     /// Translate as you type, after a short pause.
     pub instant_translation: bool,
     pub instant_delay_ms: u64,
@@ -223,6 +226,7 @@ impl Default for General {
                 LangPair::new(LangId::RUSSIAN, LangId::ENGLISH),
                 LangPair::new(LangId::ENGLISH, LangId::RUSSIAN),
             ],
+            hide_empty_notices: false,
             instant_translation: false,
             instant_delay_ms: 700,
             spell_checking: true,

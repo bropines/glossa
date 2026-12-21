@@ -127,7 +127,12 @@ impl crate::Engine {
                 lines: Vec::new(),
             })
             .collect();
-        Ok(crate::OcrOutcome { ocr: source.ocr.clone(), translation: Some(translation), blocks })
+        Ok(crate::OcrOutcome {
+            translation_error: None,
+            ocr: source.ocr.clone(),
+            translation: Some(translation),
+            blocks,
+        })
     }
 }
 

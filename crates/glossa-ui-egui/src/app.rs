@@ -162,8 +162,8 @@ pub struct GlossaApp {
     /// The main window's backdrop needs (re)applying.
     backdrop_dirty: bool,
     /// Child windows' backdrops as applied: title -> (window, kind, settings
-    /// generation), so a recreated window or new settings apply again.
-    child_backdrops: HashMap<String, (isize, glossa_core::config::Backdrop, u64)>,
+    /// generation, blur), so a recreated window or new settings apply again.
+    child_backdrops: HashMap<String, (isize, glossa_core::config::Backdrop, u64, bool)>,
     /// Borderless child windows whose corners the system rounds (macOS),
     /// by title, with the window they were rounded for.
     rounded_windows: HashMap<String, isize>,
@@ -176,8 +176,6 @@ pub struct GlossaApp {
     /// closed in between, and its new window is styled again.
     child_frames: HashMap<String, (u64, Option<u64>)>,
     backdrop_generation: u64,
-    /// Whether the popup's backdrop really blurs (else it is shaded).
-    pub popup_blurred: bool,
     /// A target language picked in the popup's header, used by later
     /// popups too until "automatic direction" is picked again (for this run
     /// of the program only).
@@ -288,7 +286,6 @@ impl GlossaApp {
             floating_windows: HashMap::new(),
             child_frames: HashMap::new(),
             backdrop_generation: 0,
-            popup_blurred: false,
             popup_target: None,
             last_region: None,
             startup_warnings: shell.startup_warnings,
@@ -382,6 +379,12 @@ impl GlossaApp {
     /// with what the service or system said in small print. The English
     /// original goes to the log, where a bug report will be read.
     pub fn report(&mut self, e: &glossa_core::Error) {
+        if crate::notice::routine(e) {
+            if !self.cfg.general.hide_empty_notices {
+                self.notify(self.locale.describe_error(e), false);
+            }
+            return;
+        }
         tracing::warn!("error shown to the user: {e}");
         let text = self.locale.describe_error(e);
         self.notify_with(text, e.detail(), true);
@@ -706,11 +709,11 @@ impl GlossaApp {
         }
         let kind = if popup { self.look.popup_backdrop } else { self.look.window_backdrop };
         let applied = self.child_backdrops.get(title).copied();
-        if kind == Backdrop::None && applied.is_none_or(|(_, k, _)| k == Backdrop::None) {
+        if kind == Backdrop::None && applied.is_none_or(|(_, k, _, _)| k == Backdrop::None) {
             return;
         }
         let Some(hwnd) = backdrop::find_own_window(title) else { return };
-        if applied == Some((hwnd, kind, self.backdrop_generation)) {
+        if applied.is_some_and(|(h, k, g, _)| (h, k, g) == (hwnd, kind, self.backdrop_generation)) {
             return;
         }
         let dark = self.look.theme.dark;
@@ -720,13 +723,20 @@ impl GlossaApp {
             backdrop::Options::new(dark).with_tint(self.cfg.appearance.backdrop_opacity)
         };
         let result = backdrop::apply_hwnd_with(hwnd, kind, options);
-        if popup {
-            self.popup_blurred = result.as_ref().is_ok_and(|a| a.blurs());
+        let blurred = result.as_ref().is_ok_and(|a| a.blurs());
+        if blurred != self.child_blurred(title) {
+            self.ctx.request_repaint();
         }
         if let Err(e) = result {
             tracing::debug!("backdrop for {title}: {e}");
         }
-        self.child_backdrops.insert(title.to_owned(), (hwnd, kind, self.backdrop_generation));
+        self.child_backdrops.insert(title.to_owned(), (hwnd, kind, self.backdrop_generation, blurred));
+    }
+
+    pub fn child_blurred(&self, title: &str) -> bool {
+        self.child_backdrops
+            .get(title)
+            .is_some_and(|&(_, _, generation, blurred)| generation == self.backdrop_generation && blurred)
     }
 
     /// Ctrl+plus, Ctrl+minus and Ctrl+0 in a window whose content is text

@@ -584,7 +584,7 @@ pub(crate) fn sample(app: &mut GlossaApp) {
         provider_id: "Glossa".into(),
         ..Default::default()
     };
-    let outcome = OcrOutcome { ocr, translation: None, blocks };
+    let outcome = OcrOutcome { ocr, translation_error: None, translation: None, blocks };
     let paper = app.look.edit_back().to_opaque();
     let accent = app.look.accent().to_opaque();
     let image = image::RgbaImage::from_fn(860, 278, |x, y| {

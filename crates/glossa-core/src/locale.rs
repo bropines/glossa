@@ -746,6 +746,8 @@ pub static STRINGS: &[(&str, &str, Option<&str>)] = &[
     ("options.hotkeys.more_keys", "More keys", None),
     ("options.hotkeys.assign", "Assign", None),
     ("options.hotkeys.space", "Space", None),
+    ("options.basics.notifications", "Notifications", None),
+    ("options.extra.hide_empty", "Hide notices when there is no text or the languages match", None),
     ("options.extra.instant", "Translate as I type", None),
     ("options.extra.delay", "Pause before translation (ms)", None),
     ("options.extra.back_translation", "Show a back translation in a third pane", None),

@@ -155,6 +155,8 @@
     "options.hotkeys.more_keys": "Другие клавиши",
     "options.hotkeys.assign": "Назначить",
     "options.hotkeys.space": "Пробел",
+    "options.basics.notifications": "Уведомления",
+    "options.extra.hide_empty": "Не показывать уведомления, если нет текста или языки совпадают",
     "options.extra.instant": "Переводить по мере ввода",
     "options.extra.delay": "Задержка перевода (мс)",
     "options.extra.back_translation": "Показывать обратный перевод в третьей панели",

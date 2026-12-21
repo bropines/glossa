@@ -170,6 +170,8 @@ pub enum Event {
 #[derive(Debug, Clone)]
 pub struct OcrOutcome {
     pub ocr: OcrResult,
+    /// Keep successful recognition available even when the translator failed.
+    pub translation_error: Option<Arc<Error>>,
     /// The translation: the OCR provider's own (under the provider's id), or
     /// one made afterwards.
     pub translation: Option<TranslationOutcome>,
@@ -179,6 +181,11 @@ pub struct OcrOutcome {
 }
 
 impl OcrOutcome {
+    fn untranslated(ocr: OcrResult, error: Error) -> Self {
+        tracing::debug!("translating the OCR text failed: {error}");
+        Self { ocr, translation_error: Some(Arc::new(error)), translation: None, blocks: Vec::new() }
+    }
+
     pub fn translated_text(&self) -> Option<&str> {
         self.translation.as_ref().map(|t| t.translation.text.as_str()).or(self.ocr.translation.as_deref())
     }
@@ -191,6 +198,9 @@ pub struct RecognizeOptions {
     pub lang: LangId,
     /// Translate into this language as well.
     pub translate_to: Option<LangId>,
+    /// Follow the user's smart direction for an initial screen translation.
+    /// Explicit targets (including a manual retranslation) stay fixed.
+    pub smart_direction: bool,
     /// This OCR provider only, no fail-over.
     pub provider: Option<String>,
     /// Translate block by block for painting over the picture
@@ -205,6 +215,22 @@ pub struct RecognizeOptions {
     /// How much structure to ask for (words for hOCR or ALTO export), when
     /// more than `in_place` and `layout` imply.
     pub granularity: Option<OcrGranularity>,
+}
+
+/// A provider may have echoed the source when asked to translate into
+/// its own language. Keep the recognised layout but discard that translation.
+fn screen_target(cfg: &Config, ocr: &mut OcrResult, target: LangId, smart: bool) -> LangId {
+    if smart && cfg.general.smart_direction && ocr.detected_lang == Some(target) {
+        let other = cfg.smart_target(target);
+        if other != target {
+            ocr.translation = None;
+            for block in &mut ocr.blocks {
+                block.translation = None;
+            }
+            return other;
+        }
+    }
+    target
 }
 
 /// The translation an OCR provider made in the same request, as an outcome
@@ -1672,8 +1698,9 @@ impl Engine {
                         }
                     }
                     let Some(to) = to else {
-                        return Ok(OcrOutcome { ocr, translation: None, blocks: Vec::new() });
+                        return Ok(OcrOutcome { ocr, translation_error: None, translation: None, blocks: Vec::new() });
                     };
+                    let to = screen_target(&cfg, &mut ocr, to, opts.smart_direction);
                     return Ok(if opts.in_place {
                         self.translate_in_place(ocr, to, cancel)
                     } else {
@@ -1698,14 +1725,15 @@ impl Engine {
     /// one, else the pipeline's. A failed translation leaves the text alone.
     fn translate_recognised(&self, ocr: OcrResult, to: LangId, cancel: &CancelToken) -> OcrOutcome {
         if let Some(own) = provider_translation(&ocr, to) {
-            return OcrOutcome { ocr, translation: Some(own), blocks: Vec::new() };
+            return OcrOutcome { ocr, translation_error: None, translation: Some(own), blocks: Vec::new() };
         }
         let from = ocr.detected_lang.filter(|l| l.is_language()).unwrap_or(LangId::AUTO);
-        let translation = self
+        match self
             .with_pipeline(cancel, |p| p.translate(&ocr.text, LangPair::new(from, to), &TranslateOptions::default()))
-            .map_err(|e| tracing::debug!("translating the OCR text failed: {e}"))
-            .ok();
-        OcrOutcome { ocr, translation, blocks: Vec::new() }
+        {
+            Ok(t) => OcrOutcome { ocr, translation_error: None, translation: Some(t), blocks: Vec::new() },
+            Err(e) => OcrOutcome::untranslated(ocr, e),
+        }
     }
 
     /// Block-by-block translations: the provider's own (Lens), else each
@@ -1714,7 +1742,7 @@ impl Engine {
         let own = ocr::provider_blocks(&ocr);
         if !own.is_empty() {
             let translation = provider_translation(&ocr, to);
-            return OcrOutcome { ocr, translation, blocks: own };
+            return OcrOutcome { ocr, translation_error: None, translation, blocks: own };
         }
         let paragraphs = ocr::paragraphs(&ocr);
         if paragraphs.is_empty() {
@@ -1736,12 +1764,9 @@ impl Engine {
                         lines: Vec::new(),
                     })
                     .collect();
-                OcrOutcome { ocr, translation: Some(outcome), blocks }
+                OcrOutcome { ocr, translation_error: None, translation: Some(outcome), blocks }
             }
-            Err(e) => {
-                tracing::debug!("translating the OCR blocks failed: {e}");
-                OcrOutcome { ocr, translation: None, blocks: Vec::new() }
-            }
+            Err(e) => OcrOutcome::untranslated(ocr, e),
         }
     }
 
@@ -1790,7 +1815,11 @@ impl Engine {
     /// Results in [`Slot::Ocr`] that carry a translation go into the
     /// history.
     pub fn recognize_async(&self, slot: Slot, image: Vec<u8>, lang: LangId, translate_to: Option<LangId>) -> u64 {
-        self.recognize_async_with(slot, image, RecognizeOptions { lang, translate_to, ..Default::default() })
+        self.recognize_async_with(
+            slot,
+            image,
+            RecognizeOptions { lang, translate_to, smart_direction: true, ..Default::default() },
+        )
     }
 
     /// [`Engine::recognize_async`] with every option.
@@ -2895,6 +2924,36 @@ mod tests {
     }
 
     #[test]
+    fn screen_translation_reverses_only_a_matching_automatic_target() {
+        let mut cfg = Config::default();
+        let (ru, en) = (LangId::RUSSIAN, LangId::ENGLISH);
+        cfg.general.first_language = ru;
+        cfg.general.second_language = en;
+        let mut ocr = OcrResult {
+            detected_lang: Some(ru),
+            text: "Привет".into(),
+            translation: Some("Привет".into()),
+            blocks: vec![glossa_core::ocr::OcrBlock {
+                text: "Привет".into(),
+                translation: Some("Привет".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(screen_target(&cfg, &mut ocr, ru, false), ru);
+        assert_eq!(screen_target(&cfg, &mut ocr, en, true), en);
+        assert!(ocr.translation.is_some());
+        assert_eq!(screen_target(&cfg, &mut ocr, ru, true), en);
+        assert!(ocr.translation.is_none());
+        assert!(ocr.blocks[0].translation.is_none());
+        assert_eq!(ocr.blocks[0].text, "Привет");
+        ocr.detected_lang = Some(en);
+        assert_eq!(screen_target(&cfg, &mut ocr, en, true), ru);
+        cfg.general.smart_direction = false;
+        assert_eq!(screen_target(&cfg, &mut ocr, en, true), en);
+    }
+
+    #[test]
     fn blocks_are_translated_in_one_request_or_one_by_one() {
         let (e, dir) = engine("blocks");
         let classic = dir.join("QTranslate");
@@ -2928,9 +2987,30 @@ mod tests {
             .unwrap();
             let out = e.translate_blocks(&texts, pair).unwrap();
             assert_eq!(out, ["OPEN THE SETTINGS", "PRESS ENTER"], "{id}");
+            let mut captured = OcrResult {
+                detected_lang: Some(pair.from),
+                text: "open".into(),
+                blocks: vec![glossa_core::ocr::OcrBlock {
+                    text: "open".into(),
+                    bounds: Some(glossa_core::ocr::Rect::new(0.0, 0.0, 100.0, 20.0)),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let cancel = CancelToken::new();
+            let failed = e.translate_in_place(captured.clone(), pair.from, &cancel);
+            assert!(matches!(failed.translation_error.as_deref(), Some(Error::SameLanguage)));
+            let mut cfg = e.config();
+            cfg.general.first_language = pair.to;
+            cfg.general.second_language = pair.from;
+            let to = screen_target(&cfg, &mut captured, pair.from, true);
+            let translated = e.translate_in_place(captured, to, &cancel);
+            assert_eq!(translated.translation.unwrap().pair, pair);
+            assert_eq!(translated.blocks[0].translation, "OPEN");
             // Switching languages in the overlay must translate the OCR
             // source, not a previous translator's words or its line breaks.
             let source = OcrOutcome {
+                translation_error: None,
                 ocr: OcrResult { detected_lang: Some(pair.from), ..Default::default() },
                 translation: None,
                 blocks: texts

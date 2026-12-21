@@ -239,6 +239,7 @@ fn recognise(app: &mut GlossaApp, st: &mut ResultWindow, translate_to: Option<La
     let opts = RecognizeOptions {
         lang: st.from,
         translate_to,
+        smart_direction: !relens,
         provider: relens.then(|| LENS.to_owned()),
         // The boxes need the layout; engines read the same text either way.
         layout: true,

@@ -965,6 +965,9 @@ fn basics(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
             ui.add(egui::Slider::new(&mut d.appearance.text_size, 7.0..=28.0).step_by(0.5));
         });
     });
+    group(ui, &look, &app.t("options.basics.notifications"), |ui| {
+        ui.checkbox(&mut d.general.hide_empty_notices, app.t("options.extra.hide_empty"));
+    });
     group(ui, &look, &app.t("options.extra.translation"), |ui| {
         ui.checkbox(&mut d.general.instant_translation, app.t("options.extra.instant"));
         ui.add_enabled_ui(d.general.instant_translation, |ui| {

@@ -7,6 +7,19 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Added
+
+- Basics → Notifications can silence notices for empty selections, clipboard
+  or screen captures and matching languages.
+
+### Fixed
+
+- Screen translation follows smart direction when the detected language
+  matches the target and reports translation failures accurately. Floating notices
+  use the popup backdrop and an opaque background when blur is unavailable.
+- The Windows one-command installer now accepts installed preview versions
+  such as `0.1.4-preview.1` when upgrading to a stable release.
+
 ## [0.2.0] - 2026-12-22
 
 ### Changed
@@ -22,11 +35,6 @@ the notes of its GitHub release.
 - Removed the bundled `modernmt` module; ModernMT became Lara Translate,
   which is already supported by the bundled `lara` module. Legacy QTranslate
   service id 41 now maps to `lara`.
-
-### Fixed
-
-- The Windows one-command installer now accepts installed preview versions
-  such as `0.1.4-preview.1` when upgrading to a stable release.
 
 ## [0.1.5] - 2026-12-21
 

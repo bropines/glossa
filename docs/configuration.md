@@ -129,10 +129,11 @@ installation) but nothing reads it yet.
 | `first_language` | language | `46` (Russian) | Options → Basics | Your own language. With smart direction, text in this language is translated into the second; anything else into this one. Not a real language (such as `auto`) becomes the default, Russian. |
 | `second_language` | language | `17` (English) | Options → Basics | The language your own is usually translated into. Not a real language becomes English. |
 | `speech_language` | language | `46` (Russian) | file only | Language for speech input. Not used yet: there is no speech input, so the options no longer show it. |
-| `smart_direction` | bool | `true` | Options → Basics | Choose the target from the first and second language when the target is `auto`. |
+| `smart_direction` | bool | `true` | Options → Basics | Choose the target from the first and second language when the target is `auto` or matches the detected language, including initial screen translations. |
 | `always_detect_language` | bool | `false` | main window, ⋮ menu by the languages | Detect the source language even when one is chosen. |
 | `pair` | language pair | `{ from = 1, to = 1 }` | main window, language selectors | The main window's direction. A `to` of `0` becomes `auto`. |
 | `recent_pairs` | array of language pairs | ru→en, en→ru | kept by the program | Recently used directions, newest first, offered in the ⋮ menu. At most 12; pairs with `auto` are not added. A pair listed more than once keeps only its first (newest) place. |
+| `hide_empty_notices` | bool | `false` | Options → Basics → Notifications | Hide notifications for empty selections, empty clipboard or OCR results and matching languages. Service failures remain visible. |
 | `instant_translation` | bool | `false` | Options → Basics or main window menu | Translate as you type, after a pause. |
 | `instant_delay_ms` | integer | `700` | Options → Basics | The pause before an instant translation, 150–5000 ms. |
 | `spell_checking` | bool | `true` | main window menu | Underline misspelled words in the source pane and offer suggestions in its context menu. Checks in the source language, else the one the last translation detected; nothing is underlined while the language is unknown. Uses the system's checker (Windows Spell Checking API, macOS `NSSpellChecker`, Hunspell dictionaries on Linux); a language without a dictionary is not checked. |

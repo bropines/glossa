@@ -466,7 +466,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
     }
     st.hovered = hovered_now;
 
-    let fill = look.popup_fill(&cfg, app.popup_blurred);
+    let fill = look.popup_fill(&cfg, app.child_blurred(POPUP_TITLE));
     let border = if cfg.show_border { look.popup_frame_width.max(0.0) } else { 0.0 };
     // Rounded as the theme rounds overlays where the window's corners can
     // be see-through: a translucent window with no backdrop (a backdrop

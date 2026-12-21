@@ -107,6 +107,7 @@ fn results(app: &GlossaApp, query: &str, draft: &glossa_core::Config) -> Vec<Hit
         hits.push(Hit { page, section, label: app.t(section), detail, provider: None });
     };
     add(Page::Basics, "options.edit.startup", &[SHELL.autostart_label]);
+    add(Page::Basics, "options.basics.notifications", &["options.extra.hide_empty"]);
     add(
         Page::Basics,
         "options.extra.translation",

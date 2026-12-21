@@ -216,10 +216,12 @@ fn background_done(
     result: Result<Arc<OcrOutcome>, Arc<Error>>,
     message: Option<String>,
 ) {
+    // Dismiss the progress indicator even when the final notice is muted.
+    app.notice = None;
     let o = match result {
         Ok(o) => o,
-        Err(_) => {
-            notice(app, bg.region, message.unwrap_or_default(), None, true, false);
+        Err(e) => {
+            background_error(app, bg.region, &e, message);
             return;
         }
     };
@@ -228,7 +230,10 @@ fn background_done(
         copy_with_notice(app, &text, bg.region);
         return;
     }
-    app.notice = None;
+    if let Some(e) = &o.translation_error {
+        background_error(app, bg.region, e, None);
+        return;
+    }
     match bg.crop {
         Some(crop) if !o.blocks.is_empty() => crate::inplace::open(app, crop, bg.region, o, bg.whole_screen),
         _ => {
@@ -237,13 +242,23 @@ fn background_done(
             let near = (bg.region.x as i32, (bg.region.y + bg.region.height) as i32);
             match o.translation.clone() {
                 Some(t) => crate::popup::show_text(app, o.ocr.text.clone(), Some(Arc::new(t)), near),
-                None => {
+                None if !app.cfg.general.hide_empty_notices => {
                     let m = app.t("ocr.nothing_to_paint");
-                    notice(app, bg.region, m, None, true, false);
+                    notice(app, bg.region, m, None, false, false);
                 }
+                None => {}
             }
         }
     }
+}
+
+fn background_error(app: &mut GlossaApp, region: GRect, e: &Error, message: Option<String>) {
+    let routine = crate::notice::routine(e);
+    if routine && app.cfg.general.hide_empty_notices {
+        return;
+    }
+    let text = message.unwrap_or_else(|| app.locale.describe_error(e));
+    notice(app, region, text, None, !routine, false);
 }
 
 /// Put recognised text on the clipboard and say so by the region.
@@ -535,6 +550,7 @@ fn start_background(app: &mut GlossaApp, crop: image::RgbaImage, region: GRect, 
     let png = glossa_platform::capture::encode_png(&crop);
     let opts = RecognizeOptions {
         lang,
+        smart_direction: true,
         translate_to: in_place.then(|| target_language(app)),
         in_place,
         layout: app.cfg.ocr.copy_joined_lines,

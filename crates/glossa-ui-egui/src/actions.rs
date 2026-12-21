@@ -86,8 +86,7 @@ pub fn perform(app: &mut GlossaApp, action: Action, text: Option<String>) {
         }
         Action::TranslateClipboard | Action::TranslateClipboardInMain | Action::TranslateClipboardInPopup => {
             let Some(clip) = app.clipboard_text() else {
-                let m = app.t("msg.nothing_to_translate");
-                app.notify(m, true);
+                app.report(&glossa_core::Error::EmptyInput);
                 return;
             };
             if action == Action::TranslateClipboardInMain || (action == Action::TranslateClipboard && app.main_visible)
@@ -298,8 +297,7 @@ pub fn on_task(app: &mut GlossaApp, task: Task) {
                         return;
                     }
                 }
-                let m = app.t("msg.nothing_to_translate");
-                app.notify(m, true);
+                app.report(&glossa_core::Error::EmptyInput);
             }
         },
         Task::Screenshot { action, image, origin, error } => match error {
