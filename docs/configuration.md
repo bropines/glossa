@@ -6,6 +6,15 @@ program also writes it when you change something from a window (the
 direction, the active service, a window's size). This page lists every key,
 what it does, and where in the program it is set.
 
+Use **Ctrl+F** (**Cmd+F** on macOS) in Options to find a section,
+service or shortcut action. Search accepts English labels and the current
+interface language. Press **Enter** to open the first result or **Esc** to
+clear the query. Use *Back to results* to try a different match.
+
+In a narrow window the page list moves to a menu above the settings.
+The Appearance preview shows the draft theme and popup together
+with the controls below. Hide it to make more room for the controls.
+
 ## Where the files are
 
 All of Glossa's own files sit in two folders: the **data folder** (settings,
@@ -121,10 +130,10 @@ installation) but nothing reads it yet.
 | `always_detect_language` | bool | `false` | main window, ⋮ menu by the languages | Detect the source language even when one is chosen. |
 | `pair` | language pair | `{ from = 1, to = 1 }` | main window, language selectors | The main window's direction. A `to` of `0` becomes `auto`. |
 | `recent_pairs` | array of language pairs | ru→en, en→ru | kept by the program | Recently used directions, newest first, offered in the ⋮ menu. At most 12; pairs with `auto` are not added. A pair listed more than once keeps only its first (newest) place. |
-| `instant_translation` | bool | `false` | main window menu | Translate as you type, after a pause. |
-| `instant_delay_ms` | integer | `700` | file only | The pause before an instant translation, 150–5000 ms. |
+| `instant_translation` | bool | `false` | Options → Basics or main window menu | Translate as you type, after a pause. |
+| `instant_delay_ms` | integer | `700` | Options → Basics | The pause before an instant translation, 150–5000 ms. |
 | `spell_checking` | bool | `true` | main window menu | Underline misspelled words in the source pane and offer suggestions in its context menu. Checks in the source language, else the one the last translation detected; nothing is underlined while the language is unknown. Uses the system's checker (Windows Spell Checking API, macOS `NSSpellChecker`, Hunspell dictionaries on Linux); a language without a dictionary is not checked. |
-| `back_translation` | bool | `false` | main window menu | Translate the translation back, shown in a third pane. |
+| `back_translation` | bool | `false` | Options → Basics or main window menu | Translate the translation back, shown in a third pane. |
 | `read_phonetically` | bool | `false` | file only | Kept from the classic settings; not used yet, so the main window menu no longer shows it. |
 | `clear_on_drag_drop` | bool | `true` | main window menu | Clear the source pane before text is dropped on it. |
 | `auto_cleanup_translation` | bool | `false` | main window menu | Clear the translation when the source text changes. |
@@ -161,7 +170,7 @@ to = 17
 | `enabled` | bool | `true` | Options → Basics | Record translations made in the desktop program. |
 | `clear_on_exit` | bool | `false` | Options → Basics | Empty the history when the program quits. |
 | `expand_items` | bool | `false` | Options → Basics | Show each entry's translation in the history list, not only the source. |
-| `max_entries` | integer | `5000` | file only | Beyond this, the oldest entries that are not favourites are dropped. 10–1 000 000. |
+| `max_entries` | integer | `5000` | Options → Basics | Beyond this, the oldest entries that are not favourites are dropped. 10–1 000 000. |
 
 ### `[[presets]]`
 
@@ -279,7 +288,7 @@ programs cannot register global hotkeys, bind keys to the
 |---|---|---|---|---|
 | `timeout_secs` | integer | `10` | Options → Internet | Timeout for one request to a service, 1–300 s. (AI endpoints have their own timeout.) |
 | `max_retries` | integer | `1` | Options → Internet | Retries after a connection error or a 429, 500, 502, 503 or 504 answer, 0–5 (a timeout is not repeated: the next service is asked instead). The wait before a retry is about 0.6 s, doubling, scaled by a random 50–100 %; a `Retry-After` of up to 5 s on a 429 or 503 is obeyed instead, and a longer one ends the retries. Cancelling the translation ends the wait. Google Translate does not retry a 429: it asks its next address instead, and leaves the refusing one alone for a while (30 s, doubling to 10 min). |
-| `user_agent` | string | `""` | file only | Sent with every request unless a service sets its own. Empty uses Glossa's default. |
+| `user_agent` | string | `""` | Options → Internet | Sent with every request unless a service sets its own. Empty uses Glossa's default. |
 | `offline_only` | bool | `false` | *Options → Internet*, `glossa-cli --offline` | Nothing leaves this computer: a request to a host other than this machine (`localhost`, `127.0.0.1`, `::1`) is refused, and so is every service that does not say it works offline. A translator, an OCR engine or a voice running here keeps working. |
 | `proxy` | table | | | See [`[network.proxy]`](#networkproxy). |
 
@@ -365,9 +374,9 @@ One table per endpoint. Each becomes a translator of its own; its settings
 | `font_family` | string | `""` | Options → Basics | Interface font. Empty uses the theme's. |
 | `ui_scale` | number | `1.0` | Options → Appearance | Interface scale, 0.5–3.0 (the slider offers 0.75–2.0). |
 | `text_size` | number | `11.0` | Options → Basics | Size of the text in the panes, in points, 6–48 (the slider offers 7–28). |
-| `text_scale` | number | `1.0` | Ctrl+wheel or Ctrl+plus/minus over the text | A zoom on the text areas alone, 0.5–4.0. |
+| `text_scale` | number | `1.0` | Options → Appearance or Ctrl+wheel or Ctrl+plus/minus over the text | A zoom on the text areas alone, 0.5–4.0. |
 | `icon_scale` | number | `1.2` | Options → Appearance | Size of toolbar and popup icons, 0.75–3.0. |
-| `keyboard_scale` | number | `1.0` | the on-screen keyboard (Ctrl+wheel, or resizing it) | Size of the on-screen keyboard, 0.5–3.0. |
+| `keyboard_scale` | number | `1.0` | Options → Appearance or the on-screen keyboard (Ctrl+wheel, or resizing it) | Size of the on-screen keyboard, 0.5–3.0. |
 | `window_transparency` | integer | `0` | Options → Appearance | Main window transparency, 0 (opaque) to 90 percent. |
 | `renderer` | `"open_gl"`, `"gpu"`, `"software"` | `"open_gl"` | Options → Appearance | How windows are drawn: OpenGL (the lightest), the GPU through Direct3D 12, Vulkan or Metal, or a software rasteriser. Takes effect at the next start. `GLOSSA_RENDERER` overrides it for one run. The file is written with `open_gl`; `glow`, `opengl` and `gl` (the names `GLOSSA_RENDERER` uses) are read as `open_gl`, and `wgpu` as `gpu`. |
 | `unload_graphics_after_secs` | integer | `45` | Options → Appearance | After this long with every window hidden, the window system is unloaded and only the tray, hotkeys and engine stay in memory. `0` keeps it loaded. |
@@ -375,6 +384,19 @@ One table per endpoint. Each becomes a translator of its own; its settings
 | `main_always_on_top` | bool | `false` | main window, ⋮ menu, *Always on top* | Keep the main window above other windows. |
 | `backdrop_opacity` | integer | `100` | Options → Appearance | 0–100 percent: how much of the theme's fills, and of the tint an Acrylic or blur backdrop is drawn with, cover the material. Lower lets more of what is behind show through (like the Windhawk *Translucent Windows* mod). Mica and macOS vibrancy tint themselves: there only Glossa's own fills thin out. |
 | `popup` | table | | | See [`[appearance.popup]`](#appearancepopup). |
+
+### `[appearance.reader]`
+
+In *Options → Appearance → Reading window (Aa)*, set defaults for the
+editable reader opened from the popup and screen translations. Changes
+inside the reader last for that window only. Turn off custom styling to
+follow the theme again.
+
+| key | type | default | what it does |
+|---|---|---|---|
+| `size` | number | theme text size | Size in points, 10–60. |
+| `text` | colour | theme text | Text colour. |
+| `back` | colour | theme overlay | Background colour. |
 
 ### `[appearance.popup]`
 
@@ -392,7 +414,7 @@ One table per endpoint. Each becomes a translator of its own; its settings
 | `frame_thickness` | number | `2.0` | Options → Appearance → Popup | Border width, 0–10 (the slider offers 0–8). |
 | `min_width` | number | `350.0` | Options → Appearance → Popup | Narrowest popup, in logical pixels, 80 up to `max_width`. |
 | `max_width` | number | `600.0` | Options → Appearance → Popup | Widest popup, 160–4000. |
-| `max_height` | number | `480.0` | file only | Tallest popup before its text scrolls, 80–4000. |
+| `max_height` | number | `480.0` | Options → Appearance → Popup | Tallest popup before its text scrolls, 80–4000. |
 | `backdrop` | as `[appearance] backdrop` | `"none"` | Options → Appearance → Popup | The material behind the popup; `acrylic` suits it best. |
 | `backdrop_opacity` | integer | `100` | Options → Appearance → Popup | As `[appearance] backdrop_opacity`, for the popup. |
 | `icon_scale` | number | `1.0` | Options → Appearance → Popup | Size of the popup's header icons, 0.75–2.5, as a multiple of `[appearance] icon_scale`. The header grows with them. |
@@ -457,7 +479,7 @@ untouched Windows list is given the empty one when it loads.
 | `copy_wait_ms` | integer | `250` | Options → Advanced | How long to wait for the other program to put the selection on the clipboard after the copy keystroke, 20–3000 ms. |
 | `terminals` | array of tables | see below | `config.toml` | Terminal windows, where Ctrl+C would interrupt the running command (Windows Terminal with nothing selected, mintty, PuTTY, VS Code's terminal); see [`[[advanced.terminals]]`](#advancedterminals). |
 | `terminal_copy_action` | `"ctrl_c"`, `"ctrl_insert"`, `"accessibility_only"` | `"accessibility_only"` | `config.toml` | How the selection is copied out of a terminal when UI Automation does not give it. The default sends no keystroke: Windows Terminal and the console answer through UI Automation, and in mintty and WezTerm a selection is already on the clipboard, which the popup falls back to. `ctrl_insert` copies in the console, Windows Terminal, mintty and WezTerm, but a terminal that does not bind it passes it on to the shell as an escape sequence. `copy_action = "accessibility_only"` wins over this. |
-| `clipboard_as_selection` | bool | `false` | file only | Allow Show popup to use existing clipboard text when nothing is selected. On Wayland this also applies to other selection actions when PRIMARY and synthetic copy cannot provide text. Leave off to avoid sending unrelated clipboard data to a translation service. Explicit clipboard actions still work. |
+| `clipboard_as_selection` | bool | `false` | Options → Advanced | Allow Show popup to use existing clipboard text when nothing is selected. On Wayland this also applies to other selection actions when PRIMARY and synthetic copy cannot provide text. Leave off to avoid sending unrelated clipboard data to a translation service. Explicit clipboard actions still work. |
 | `terminal_rules_version` | integer | `1` | written by Glossa | Which built-in terminal rules this file has received. A newer Glossa adds the rules it knows beyond this version once, skipping ones already in the list, so a rule you delete stays deleted. |
 
 ### `[[advanced.terminals]]`
@@ -580,7 +602,7 @@ Apple Vision*.
 | key | type | default | set in | what it does |
 |---|---|---|---|---|
 | `show_services_pane` | bool | `true` | dictionary window | Show the list of dictionary services. |
-| `zoom` | integer | `100` | file only | Article zoom, percent, 50–400. |
+| `zoom` | integer | `100` | Options → Advanced | Article zoom, percent, 50–400. |
 | `exact_search` | bool | `true` | dictionary window | Match the headword exactly instead of accepting the service's nearest suggestion. |
 | `offline` | array of paths | `[]` | Options → Services → Dictionaries | Offline dictionary files: StarDict `.ifo`, XDXF, DSL, tab-separated. |
 | `language` | language | `46` (Russian) | dictionary window | The language articles are looked up into. |
@@ -610,7 +632,7 @@ The local [control API](control-api.md). Set in *Options → Control API*.
 | `bind` | string | `"127.0.0.1:60828"` | Address and port to listen on. An address beyond loopback requires a token. Takes effect at the next start. Beyond loopback the traffic is plain HTTP, a warning goes to the log, and the routes that change the program are still answered to this machine only ([control-api.md](control-api.md#security)); prefer an SSH tunnel. `glossa-cli` does not go by this key: it asks the running Glossa of its data folder where it listens. |
 | `token` | string | generated | Required on every request (but see the next key). Never empty: an empty or missing token is replaced with a new random one, and saved, at the next start or as soon as the settings are applied with the field cleared. Applies at once. |
 | `pot_routes_without_token` | bool | `false` | Let [pot-app's routes](control-api.md#pot-app-compatibility) through without the token, so pot-app key bindings work unchanged. Only for requests from this machine (a loopback address) that carry none of the headers browsers send (`Origin`, `Sec-Fetch-*`, `Referer`), so a web page cannot trigger them; those routes can open windows but never return data. With it on, any program on the machine, another user's included, can open the popup with text of its choosing. Replaces `pot_compat_without_token`, which was on by default and is now ignored. |
-| `dbus` | bool | `true` | Linux and the BSDs: offer the actions and translation on the session bus as `io.github.bropines.Glossa` ([D-Bus](control-api.md#d-bus)), with no token (the session bus is the user's own). Independent of `enabled`. File only; takes effect at the next start. Ignored on Windows and macOS. |
+| `dbus` | bool | `true` | Linux and the BSDs: offer the actions and translation on the session bus as `io.github.bropines.Glossa` ([D-Bus](control-api.md#d-bus)), with no token (the session bus is the user's own). Independent of `enabled`. Set in Options → Control API. Takes effect at the next start. Ignored on Windows and macOS. |
 
 ### `[modules]`
 

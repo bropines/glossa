@@ -9,6 +9,8 @@ the notes of its GitHub release.
 
 ### Added
 
+- Search settings by topic, shortcut action or service. Preview appearance
+  changes and set reading colours, popup height and history limits.
 - Compose shortcuts on the built-in keyboard, including the Windows key.
 - Select and copy text directly on translated regions or the whole screen.
   Change target language without capturing or recognising the screen again.

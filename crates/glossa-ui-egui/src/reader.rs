@@ -19,13 +19,14 @@ pub struct Reader {
 pub fn open(app: &mut GlossaApp, source: String, translation: String) {
     app.fonts.ensure(&app.ctx, &source);
     app.fonts.ensure(&app.ctx, &translation);
+    let style = app.cfg.appearance.reader;
     app.reader = Some(Reader {
         source,
         translation,
         original: false,
-        size: app.look.text_font().size.clamp(10.0, 60.0),
-        foreground: app.look.text(),
-        background: app.look.overlay_back,
+        size: style.size.unwrap_or_else(|| app.look.text_font().size.clamp(10.0, 60.0)),
+        foreground: style.text.map(crate::style::c).unwrap_or_else(|| app.look.text()),
+        background: style.back.map(crate::style::c).unwrap_or(app.look.overlay_back),
         raise: true,
     });
     app.ctx.request_repaint();

@@ -693,6 +693,8 @@ pub struct Appearance {
     /// Keep the main window above other windows.
     pub main_always_on_top: bool,
     pub popup: PopupConfig,
+    #[serde(default)]
+    pub reader: ReaderStyle,
 }
 
 fn full_percent() -> u8 {
@@ -824,6 +826,15 @@ pub fn clamp_text_scale(scale: f32) -> f32 {
     }
 }
 
+/// Missing values follow the current theme whenever the reader opens.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReaderStyle {
+    pub size: Option<f32>,
+    pub text: Option<Color>,
+    pub back: Option<Color>,
+}
+
 impl Default for Appearance {
     fn default() -> Self {
         // The pair that looks native here.
@@ -853,6 +864,7 @@ impl Default for Appearance {
             backdrop_opacity: 100,
             main_always_on_top: false,
             popup: PopupConfig::default(),
+            reader: ReaderStyle::default(),
         }
     }
 }
@@ -2258,6 +2270,8 @@ impl Config {
         p.max_height = p.max_height.clamp(80.0, 4000.0);
         self.appearance.ui_scale = self.appearance.ui_scale.clamp(0.5, 3.0);
         self.appearance.text_size = self.appearance.text_size.clamp(6.0, 48.0);
+        self.appearance.reader.size =
+            self.appearance.reader.size.filter(|v| v.is_finite()).map(|v| v.clamp(10.0, 60.0));
         self.appearance.text_scale = clamp_text_scale(self.appearance.text_scale);
         self.appearance.icon_scale = self.appearance.icon_scale.clamp(0.75, 3.0);
         self.appearance.keyboard_scale = self.appearance.keyboard_scale.clamp(0.5, 3.0);
@@ -3602,6 +3616,20 @@ copy_joined_lines = true",
         assert_eq!(c.services_dir(), None, "switched off");
         assert_eq!(ClassicInstall::default().themes_dir(), None, "no path");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reader_and_region_defaults_survive_sparse_configs() {
+        let old = Config::from_toml("[appearance]").unwrap();
+        assert_eq!(old.appearance.reader, ReaderStyle::default());
+        assert!(!old.ocr.mark_translated_regions);
+        let mut cfg =
+            Config::from_toml("[appearance.reader]\nsize = 99.0\n[ocr]\nmark_translated_regions = true").unwrap();
+        assert_eq!(cfg.appearance.reader.size, Some(60.0));
+        cfg.appearance.reader.text = Some(Color::WHITE);
+        let restored = Config::from_toml(&toml::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(restored.appearance.reader, cfg.appearance.reader);
+        assert!(restored.ocr.mark_translated_regions);
     }
 
     #[test]

@@ -39,6 +39,7 @@ mod reader;
 mod rich;
 mod screenshot;
 mod scroll;
+mod settings_extra;
 mod spell;
 mod style;
 mod text_menu;

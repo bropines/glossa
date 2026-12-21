@@ -783,7 +783,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
             let scroll_h = if fixed {
                 (ui.available_height() - strip_h - 2.0 * ui.spacing().item_spacing.y).max(20.0)
             } else {
-                cfg.max_height - 40.0 - icon - strip_h
+                (cfg.max_height - 40.0 - icon - strip_h).max(20.0)
             };
             if let Some(partial) = st.partial.clone().filter(|_| st.busy) {
                 let rtl = glossa_core::text::guessed_direction(&partial).is_rtl();

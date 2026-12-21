@@ -17,7 +17,50 @@ use glossa_platform::shell::SHELL;
 
 use crate::app::GlossaApp;
 use crate::icons::Icon;
-use crate::widgets::{group, row};
+mod search;
+
+fn jump_id() -> egui::Id {
+    egui::Id::unique("opt-section-target")
+}
+
+/// A heading in the layout can wrap in a translation or at large font sizes.
+fn group<R>(ui: &mut egui::Ui, look: &crate::style::Look, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.add_space(5.0);
+    let selected = ui.ctx().data(|d| d.get_temp::<String>(jump_id())).as_deref() == Some(title);
+    if selected {
+        ui.scroll_to_cursor(Some(egui::Align::Min));
+    }
+    let frame = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .corner_radius(look.theme.metrics.button_radius)
+        .fill(look.text().gamma_multiply(0.035))
+        .stroke(egui::Stroke::new(1.0, if selected { look.accent() } else { look.border().gamma_multiply(0.65) }));
+    frame
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 7.0;
+            ui.label(RichText::new(title).strong().color(look.text()).size(look.theme.fonts.size * 1.16));
+            ui.add_space(1.0);
+            add(ui)
+        })
+        .inner
+}
+
+/// Keep controls aligned and reserve enough space for long labels.
+fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let room = ui.available_width() - CONTROL_W - ui.spacing().item_spacing.x;
+    if room < 160.0 {
+        ui.label(label);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
+    } else {
+        ui.horizontal(|ui| {
+            ui.allocate_ui(vec2(room, ui.spacing().interact_size.y), |ui| {
+                ui.add(egui::Label::new(label).wrap());
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
+        });
+    }
+}
 
 /// The width of the control at the right of a row (a list, a text field),
 /// the same on every page so their left edges line up down the window.
@@ -94,7 +137,7 @@ impl Page {
         }
     }
 
-    /// The page's icon, drawn white on its colour.
+    /// One pictogram per page in navigation and search.
     fn icon(self) -> Icon {
         match self {
             Page::Basics => Icon::Gear,
@@ -161,9 +204,14 @@ impl Page {
 pub struct OptionsState {
     pub draft: Config,
     pub page: Page,
+    search: search::Search,
+    language_filter: String,
+    ai_open: bool,
+    hide_preview: bool,
     selected_service: Option<String>,
     service_group: Capabilities,
     exception_edit: Option<(Option<usize>, ExceptionRule)>,
+    exception_selection: Option<usize>,
     autostart: bool,
     autostart_initial: bool,
     /// What the last change to starting at login did, shown next to the
@@ -389,6 +437,9 @@ pub fn select_service(app: &mut GlossaApp, id: &str) {
     if let Some(group) = group {
         st.page = Page::Services;
         st.service_group = group;
+        st.ai_open = false;
+        st.presets_tab = false;
+        st.search = Default::default();
         st.selected_service = Some(id.to_owned());
     }
 }
@@ -402,9 +453,14 @@ pub fn open(app: &mut GlossaApp) {
         app.options = Some(OptionsState {
             draft: app.engine.config(),
             page: Page::Basics,
+            search: Default::default(),
+            language_filter: String::new(),
+            ai_open: false,
+            hide_preview: false,
             selected_service: None,
             service_group: Capabilities::TRANSLATE,
             exception_edit: None,
+            exception_selection: None,
             autostart,
             autostart_initial: autostart,
             autostart_done: None,
@@ -439,7 +495,7 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     let Some(mut st) = app.options.take() else { return };
     let title = app.t("options.title");
     let builder =
-        crate::chrome::builder(app, &title).with_inner_size([900.0, 600.0]).with_min_inner_size([680.0, 420.0]);
+        crate::chrome::builder(app, &title).with_inner_size([1024.0, 710.0]).with_min_inner_size([680.0, 420.0]);
     let mut open = true;
     let custom = crate::chrome::custom(&app.cfg);
     ctx.show_viewport_immediate(crate::chrome::viewport(crate::chrome::OPTIONS), builder, |ui, _| {
@@ -477,6 +533,7 @@ fn apply(app: &mut GlossaApp, st: &mut OptionsState) -> bool {
     let draft = st.draft.clone();
     let current = app.engine.config();
     if draft.appearance.renderer != current.appearance.renderer
+        || draft.server.dbus != current.server.dbus
         || crate::style::needs_transparent_root(&draft) != crate::style::needs_transparent_root(&current)
     {
         st.ask_restart = true;
@@ -534,6 +591,9 @@ fn apply(app: &mut GlossaApp, st: &mut OptionsState) -> bool {
         Err(_) if st.proxy_error.is_some() => (app.t("options.not_saved"), true),
         Err(e) => (app.describe(&e), true),
     });
+    if attention || st.proxy_error.is_some() {
+        st.search = Default::default();
+    }
     if attention {
         // The note is under the checkbox on the first page.
         st.page = Page::Basics;
@@ -543,7 +603,7 @@ fn apply(app: &mut GlossaApp, st: &mut OptionsState) -> bool {
         st.page = Page::Internet;
         attention = true;
     }
-    attention
+    attention || st.message.as_ref().is_some_and(|(_, err)| *err) || st.ask_restart
 }
 
 /// Returns false when the dialog should close.
@@ -553,7 +613,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) -> bool {
     egui::Panel::bottom("opt-buttons").show(ui, |ui| {
         ui.add_space(6.0);
         if st.ask_restart {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(app.t("options.restart_needed")).strong());
                 if ui.button(app.t("options.restart_now")).clicked() {
                     app.restart();
@@ -564,13 +624,18 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) -> bool {
             });
             ui.add_space(4.0);
         }
+        if let Some((m, true)) = &st.message {
+            ui.colored_label(look.error(), m);
+        }
         ui.horizontal(|ui| {
-            if let Some((m, err)) = &st.message {
-                ui.label(RichText::new(m).color(if *err { look.error() } else { look.weak_text() }));
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let w = vec2(100.0, 28.0);
-                if ui.add(egui::Button::new(app.t("options.apply")).min_size(w)).clicked() {
+                let apply_button = egui::Button::new(
+                    RichText::new(app.t("options.apply")).color(crate::style::text_on(look.accent())),
+                )
+                .fill(look.accent())
+                .min_size(w);
+                if ui.add(apply_button).clicked() {
                     apply(app, st);
                 }
                 if ui.add(egui::Button::new(app.t("options.cancel")).min_size(w)).clicked() {
@@ -582,39 +647,90 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) -> bool {
                     // a second OK closes it.
                     keep = apply(app, st);
                 }
+                if let Some((m, false)) = &st.message {
+                    ui.add(egui::Label::new(RichText::new(m).color(look.success())).truncate())
+                        .on_hover_text(m.as_str());
+                }
             });
         });
         ui.add_space(6.0);
     });
-    egui::Panel::left("opt-nav").exact_size(214.0).resizable(false).show(ui, |ui| {
-        egui::ScrollArea::vertical().id_salt("opt-nav-scroll").show(ui, |ui| {
-            ui.add_space(4.0);
-            for g in Group::ALL {
-                let pages: Vec<Page> = Page::ALL.into_iter().filter(|p| p.group() == g && p.shown()).collect();
-                if pages.is_empty() {
-                    continue;
-                }
-                ui.add_space(6.0);
-                ui.label(RichText::new(app.t(g.key())).size(11.0).strong().color(look.weak_text()));
-                for p in pages {
-                    if nav_row(ui, &look, p, &app.t(p.key()), st.page == p).clicked() {
-                        st.page = p;
+    if ui.available_width() < 850.0 {
+        egui::Panel::top("opt-navigation").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                crate::dropdown::ComboBox::from_id_salt("opt-compact")
+                    .width(230.0)
+                    .selected_text(app.t(st.page.key()))
+                    .show_ui(ui, |ui| {
+                        for page in Page::ALL.into_iter().filter(|p| p.shown()) {
+                            if ui.selectable_label(st.page == page, app.t(page.key())).clicked() {
+                                st.page = page;
+                                st.search = Default::default();
+                            }
+                        }
+                    });
+                st.search.field(app, ui);
+            });
+        });
+    } else {
+        let nav_width = (ui.available_width() * 0.235).clamp(210.0, 280.0);
+        egui::Panel::left("opt-nav").exact_size(nav_width).resizable(false).show(ui, |ui| {
+            ui.add_space(8.0);
+            st.search.field(app, ui);
+            ui.add_space(5.0);
+            egui::ScrollArea::vertical().id_salt("opt-nav-scroll").show(ui, |ui| {
+                ui.set_width(ui.available_width() - 6.0);
+                for g in Group::ALL {
+                    ui.add_space(7.0);
+                    ui.label(RichText::new(app.t(g.key())).small().strong().color(look.weak_text()));
+                    for p in Page::ALL.into_iter().filter(|p| p.group() == g && p.shown()) {
+                        let chosen = st.page == p && st.search.query.trim().is_empty();
+                        let name = app.t(p.key());
+                        if nav_row(ui, &look, p, &name, chosen).on_hover_text(name).clicked() {
+                            st.page = p;
+                            st.search = Default::default();
+                        }
                     }
+                }
+            });
+        });
+    }
+    egui::CentralPanel::default().show(ui, |ui| {
+        if !st.search.query.trim().is_empty() {
+            search::show(app, ui, st);
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            page_header(ui, &look, st.page, &app.t(st.page.key()));
+            st.search.back(app, ui);
+            if st.page == Page::Appearance {
+                let key = if st.hide_preview { "options.appearance.preview" } else { "options.view.hide" };
+                if ui.button(app.t(key)).clicked() {
+                    st.hide_preview = !st.hide_preview;
                 }
             }
         });
-    });
-    egui::CentralPanel::default().show(ui, |ui| {
-        page_header(ui, &look, st.page, &app.t(st.page.key()));
+        ui.add_space(6.0);
+        let target = st.search.target.take();
         if st.page == Page::Services {
-            // Two panes with their own scrolling.
             services(app, ui, st);
             return;
         }
-        // Not shrunk to the page: the scroll bar stays at the window's edge,
-        // clear of the groups' frames.
-        egui::ScrollArea::vertical().id_salt(("opt-page", st.page as u8)).auto_shrink([false, false]).show(ui, |ui| {
+        let preview = st.page == Page::Appearance && !st.hide_preview;
+        let sticky = ui.available_height() > 385.0;
+        if preview && sticky {
+            appearance_preview(app, ui, &st.draft);
+        }
+        let mut scroll = egui::ScrollArea::vertical().id_salt(("opt-page", st.page as u8)).auto_shrink([false, false]);
+        if let Some(title) = target {
+            ui.ctx().data_mut(|d| d.insert_temp(jump_id(), title));
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
+        scroll.show(ui, |ui| {
             ui.set_width(ui.available_width() - SCROLL_GUTTER);
+            if preview && !sticky {
+                appearance_preview(app, ui, &st.draft);
+            }
             match st.page {
                 Page::Basics => basics(app, ui, st),
                 Page::Hotkeys => hotkeys(app, ui, st),
@@ -622,15 +738,16 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) -> bool {
                 Page::Services => services(app, ui, st),
                 Page::Languages => languages(app, ui, st),
                 Page::Appearance => appearance(app, ui, st),
-                Page::Exceptions => exceptions(app, ui, st),
+                Page::Exceptions => group(ui, &look, &app.t("options.edit.exceptions"), |ui| exceptions(app, ui, st)),
                 Page::Advanced => advanced(app, ui, st),
                 Page::Ocr => ocr(app, ui, st),
                 Page::Modules => modules(app, ui, st),
                 Page::Api => api(app, ui, st),
                 Page::Permissions => permissions(app, ui),
-                Page::Updates => updates(app, ui, st),
+                Page::Updates => group(ui, &look, &app.t("options.updates"), |ui| updates(app, ui, st)),
             }
         });
+        ui.ctx().data_mut(|d| d.remove::<String>(jump_id()));
     });
     keep
 }
@@ -649,9 +766,9 @@ fn page_icon(ui: &mut egui::Ui, page: Page, size: f32) {
 /// (WinUI's NavigationView), where a light accent under light text would
 /// not read.
 fn nav_row(ui: &mut egui::Ui, look: &crate::style::Look, page: Page, name: &str, chosen: bool) -> egui::Response {
-    let height = 28.0;
+    let height = ui.spacing().interact_size.y.max(30.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
-    let radius = egui::CornerRadius::same(7);
+    let radius = look.theme.metrics.button_radius;
     let text = look.text();
     let veil = |a: u8| Color32::from_rgba_unmultiplied(text.r(), text.g(), text.b(), a);
     let mac = look.theme.metrics.controls == glossa_core::theme::ControlStyle::Mac;
@@ -681,13 +798,8 @@ fn nav_row(ui: &mut egui::Ui, look: &crate::style::Look, page: Page, name: &str,
 
 /// The page's icon and name over its content.
 fn page_header(ui: &mut egui::Ui, look: &crate::style::Look, page: Page, name: &str) {
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        page_icon(ui, page, 30.0);
-        ui.add_space(4.0);
-        ui.label(RichText::new(name).size(20.0).strong().color(look.text()));
-    });
-    ui.add_space(10.0);
+    page_icon(ui, page, 30.0);
+    ui.label(RichText::new(name).size((look.theme.fonts.size * 1.5).max(18.0)).strong().color(look.text()));
 }
 
 /// A list of the installed themes for `value`.
@@ -705,7 +817,7 @@ fn theme_picker(app: &GlossaApp, ui: &mut egui::Ui, salt: &str, value: &mut Stri
 }
 
 /// How the draft will look, above the appearance settings.
-fn appearance_preview(app: &GlossaApp, ui: &mut egui::Ui, look: &crate::style::Look, draft: &Config) {
+fn appearance_preview(app: &GlossaApp, ui: &mut egui::Ui, draft: &Config) {
     let system_dark = app.engine.system_dark();
     let theme = app.engine.theme(draft.appearance.effective_theme(system_dark));
     let preview = crate::style::Look::new(theme, draft);
@@ -721,9 +833,8 @@ fn appearance_preview(app: &GlossaApp, ui: &mut egui::Ui, look: &crate::style::L
         to,
         translate: app.t("main.translate"),
     };
-    group(ui, look, &app.t("options.appearance.preview"), |ui| {
-        crate::preview::show(ui, &preview, draft, 230.0, &labels);
-    });
+    let height = (ui.available_height() * 0.34).clamp(164.0, 220.0);
+    crate::preview::show(ui, &preview, draft, height, &labels);
     ui.add_space(6.0);
 }
 
@@ -796,7 +907,7 @@ fn language_files(app: &GlossaApp, ui: &mut egui::Ui, look: &crate::style::Look)
 fn basics(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     let look = app.look.clone();
     let d = &mut st.draft;
-    group(ui, &look, &app.t("options.basics.general_group"), |ui| {
+    group(ui, &look, &app.t("options.edit.startup"), |ui| {
         ui.checkbox(&mut st.autostart, app.t(glossa_platform::shell::SHELL.autostart_label));
         if glossa_platform::shell::supports_admin_login() {
             ui.add_enabled_ui(st.autostart, |ui| {
@@ -816,6 +927,8 @@ fn basics(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
             st.autostart_done.as_ref(),
             st.login_status,
         );
+    });
+    group(ui, &look, &app.t("options.edit.interface"), |ui| {
         row(ui, &app.t("options.basics.ui_language"), |ui| {
             let locales = app.engine.locales();
             let current = chosen_locale(&locales, &d.general.ui_language)
@@ -851,6 +964,15 @@ fn basics(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
         row(ui, &app.t("options.basics.text_size"), |ui| {
             ui.add(egui::Slider::new(&mut d.appearance.text_size, 7.0..=28.0).step_by(0.5));
         });
+    });
+    group(ui, &look, &app.t("options.extra.translation"), |ui| {
+        ui.checkbox(&mut d.general.instant_translation, app.t("options.extra.instant"));
+        ui.add_enabled_ui(d.general.instant_translation, |ui| {
+            row(ui, &app.t("options.extra.delay"), |ui| {
+                ui.add(egui::DragValue::new(&mut d.general.instant_delay_ms).range(150..=5000));
+            });
+        });
+        ui.checkbox(&mut d.general.back_translation, app.t("options.extra.back_translation"));
     });
     group(ui, &look, &app.t("options.basics.privacy_group"), |ui| {
         use glossa_core::secrets::SecretStorage;
@@ -898,6 +1020,10 @@ fn basics(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     });
     group(ui, &look, &app.t("options.basics.history_group"), |ui| {
         ui.checkbox(&mut d.history.enabled, app.t("options.basics.enable_history"));
+        row(ui, &app.t("options.extra.history"), |ui| {
+            ui.add(egui::DragValue::new(&mut d.history.max_entries).range(10..=1_000_000));
+        });
+        hint(ui, &look, &app.t("options.extra.history_hint"));
         ui.checkbox(&mut d.history.clear_on_exit, app.t("options.basics.clear_history_on_exit"));
         ui.checkbox(&mut d.history.expand_items, app.t("options.basics.expand_items"));
     });
@@ -956,7 +1082,10 @@ fn hotkeys(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                     continue;
                 }
                 let title = app.t(&format!("action.{}", action.id()));
-                ui.label(&title);
+                let label = ui.label(&title);
+                if ui.data(|d| d.get_temp::<String>(jump_id())).as_ref() == Some(&title) {
+                    label.scroll_to_me(Some(egui::Align::Center));
+                }
                 let current = d.hotkeys.bindings.get(&action).cloned();
                 ui.horizontal_top(|ui| {
                     let preview = action == Action::ShowMainWindow
@@ -1046,6 +1175,11 @@ fn internet(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     group(ui, &look, &app.t("options.internet.connection"), |ui| {
         ui.checkbox(&mut n.offline_only, app.t("options.internet.offline_only"));
         hint(ui, &look, &app.t("options.internet.offline_only_hint"));
+        row(ui, &app.t("options.extra.user_agent"), |ui| {
+            if ui.add(egui::TextEdit::singleline(&mut n.user_agent).desired_width(CONTROL_W)).changed() {
+                n.user_agent.retain(|c| !c.is_control());
+            }
+        });
         row(ui, &app.t("options.internet.timeout"), |ui| {
             ui.add(egui::DragValue::new(&mut n.timeout_secs).range(1..=300));
         });
@@ -1122,20 +1256,28 @@ fn internet(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
 }
 
 fn services(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for (cap, key) in [
             (Capabilities::TRANSLATE, "options.services.translation"),
             (Capabilities::DICTIONARY, "options.services.dictionaries"),
             (Capabilities::LISTEN, "options.services.speech"),
             (Capabilities::OCR, "options.services.ocr"),
         ] {
-            if ui.selectable_label(!st.presets_tab && st.service_group == cap, app.t(key)).clicked() {
+            if ui.selectable_label(!st.presets_tab && !st.ai_open && st.service_group == cap, app.t(key)).clicked() {
+                st.ai_open = false;
                 st.service_group = cap;
                 st.selected_service = None;
                 st.presets_tab = false;
             }
         }
+        if ui.selectable_label(st.ai_open, app.t("options.ai.title")).clicked() {
+            st.ai_open = true;
+            st.presets_tab = false;
+            st.service_group = Capabilities::TRANSLATE;
+            st.selected_service = None;
+        }
         if ui.selectable_label(st.presets_tab, app.t("options.services.presets")).clicked() {
+            st.ai_open = false;
             st.presets_tab = true;
         }
     });
@@ -1145,17 +1287,30 @@ fn services(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
         return;
     }
     poll_ai_task(app, st);
+    if st.ai_open {
+        egui::ScrollArea::vertical().id_salt("opt-ai").show(ui, |ui| {
+            ui.set_width(ui.available_width() - SCROLL_GUTTER);
+            ai_endpoints(app, ui, st);
+            if st.selected_service.is_some() {
+                st.ai_open = false;
+            }
+        });
+        return;
+    }
     let providers = app.engine.providers(st.service_group);
-    // Two panes that use the whole window: the list on the left (its width
-    // dragged by the divider), the selected service's settings on the right.
-    egui::Panel::left("svc-list-pane").resizable(true).default_size(320.0).show(ui, |ui| {
+    // Keep the detail pane usable even after dragging the divider.
+    let max = (ui.available_width() - 370.0).clamp(220.0, 430.0);
+    egui::Panel::left("svc-list-pane").resizable(true).default_size(285.0).size_range(220.0..=max).show(ui, |ui| {
         service_list(app, ui, st, &providers);
     });
     egui::CentralPanel::default().show(ui, |ui| {
-        egui::ScrollArea::vertical().id_salt(("svc-detail", st.service_group.0)).show(ui, |ui| {
-            ui.set_width(ui.available_width() - 8.0);
-            service_details(app, ui, st, &providers);
-        });
+        egui::ScrollArea::vertical().id_salt(("svc-detail", st.service_group.0, st.selected_service.clone())).show(
+            ui,
+            |ui| {
+                ui.set_width(ui.available_width() - 8.0);
+                service_details(app, ui, st, &providers);
+            },
+        );
     });
 }
 
@@ -1186,11 +1341,26 @@ fn service_list(
             return;
         }
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let sel = st.selected_service.clone();
-            let up = crate::icons::sized_button(ui, &look, crate::icons::Icon::Up, "", 22.0, sel.is_some()).clicked();
-            let down =
-                crate::icons::sized_button(ui, &look, crate::icons::Icon::Down, "", 22.0, sel.is_some()).clicked();
+            let up = crate::icons::sized_button(
+                ui,
+                &look,
+                crate::icons::Icon::Up,
+                &app.t("options.edit.order_up"),
+                22.0,
+                sel.is_some(),
+            )
+            .clicked();
+            let down = crate::icons::sized_button(
+                ui,
+                &look,
+                crate::icons::Icon::Down,
+                &app.t("options.edit.order_down"),
+                22.0,
+                sel.is_some(),
+            )
+            .clicked();
             if let (Some(id), true) = (&sel, up || down) {
                 // Materialise the full order first, so unlisted providers
                 // keep their place.
@@ -1201,35 +1371,39 @@ fn service_list(
                 }
                 *order = full;
             }
-            if cap == Capabilities::DICTIONARY {
-                if ui.button(app.t("options.services.add_dictionary")).clicked() {
-                    if let Some(files) = rfd::FileDialog::new()
-                        .add_filter(
-                            app.t("options.services.dictionaries"),
-                            &["ifo", "dsl", "dz", "xdxf", "tsv", "txt", "csv"],
-                        )
-                        .pick_files()
-                    {
-                        for f in files {
-                            if !d.dictionary.offline.contains(&f) {
-                                d.dictionary.offline.push(f);
-                            }
-                        }
-                        if !enabled.contains(&"offline".to_owned()) {
-                            enabled.push("offline".into());
+            if cap == Capabilities::DICTIONARY && ui.button(app.t("options.services.add_dictionary")).clicked() {
+                if let Some(files) = rfd::FileDialog::new()
+                    .add_filter(
+                        app.t("options.services.dictionaries"),
+                        &["ifo", "dsl", "dz", "xdxf", "tsv", "txt", "csv"],
+                    )
+                    .pick_files()
+                {
+                    for f in files {
+                        if !d.dictionary.offline.contains(&f) {
+                            d.dictionary.offline.push(f);
                         }
                     }
-                }
-                let removable = !d.dictionary.offline.is_empty();
-                if ui.add_enabled(removable, egui::Button::new(app.t("options.services.remove_dictionary"))).clicked() {
-                    d.dictionary.offline.pop();
+                    if !enabled.contains(&"offline".to_owned()) {
+                        enabled.push("offline".into());
+                    }
                 }
             }
         });
-        if cap == Capabilities::DICTIONARY {
-            for f in &d.dictionary.offline {
-                ui.label(RichText::new(f.display().to_string()).small().color(look.weak_text()));
-            }
+        if cap == Capabilities::DICTIONARY && !d.dictionary.offline.is_empty() {
+            egui::ScrollArea::vertical().id_salt("opt-dictionaries").max_height(90.0).show(ui, |ui| {
+                d.dictionary.offline.retain(|f| {
+                    ui.horizontal(|ui| {
+                        let remove =
+                            crate::icons::sized_button(ui, &look, Icon::Trash, &app.t("options.remove"), 17.0, true);
+                        let name = f.file_name().unwrap_or_default().to_string_lossy();
+                        ui.add(egui::Label::new(RichText::new(name.as_ref()).small()).truncate())
+                            .on_hover_text(f.display().to_string());
+                        !remove.clicked()
+                    })
+                    .inner
+                });
+            });
         }
         if cap == Capabilities::TRANSLATE {
             ui.checkbox(&mut d.services.fail_over, app.t("options.services.fail_over"));
@@ -1239,7 +1413,7 @@ fn service_list(
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().id_salt(("svc-list", cap.0)).auto_shrink([false, false]).show(ui, |ui| {
             for p in &list {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if selectable_tabs {
                         let mut on = enabled.contains(&p.info.id);
                         if ui.checkbox(&mut on, "").changed() {
@@ -1277,8 +1451,7 @@ fn service_list(
     });
 }
 
-/// The right pane: the AI endpoint builder (for translators) and the
-/// selected provider's settings, generated from what it declares.
+/// Settings generated from the selected provider’s declaration.
 fn service_details(
     app: &mut GlossaApp,
     ui: &mut egui::Ui,
@@ -1286,9 +1459,6 @@ fn service_details(
     providers: &[glossa_engine::ProviderSummary],
 ) {
     let look = app.look.clone();
-    if st.service_group == Capabilities::TRANSLATE {
-        ai_endpoints(app, ui, st);
-    }
     let Some(id) = st.selected_service.clone() else {
         ui.add_space(8.0);
         ui.label(RichText::new(app.t("options.services.pick_one")).color(look.weak_text()));
@@ -1405,7 +1575,7 @@ fn module_assets(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState, 
             let p = &job.progress;
             let fraction = if p.total > 0 { p.done as f32 / p.total as f32 } else { 0.0 };
             let text = app.locale.fmt_args("options.assets.progress", &[&human_size(p.done), &human_size(p.total)]);
-            ui.add(egui::ProgressBar::new(fraction).text(text).desired_width(320.0));
+            ui.add(egui::ProgressBar::new(fraction).text(text).desired_width(ui.available_width().min(320.0)));
         } else if !job.error.is_empty() {
             ui.label(RichText::new(&job.error).small().color(look.error()));
         }
@@ -1524,7 +1694,7 @@ fn module_python(app: &mut GlossaApp, ui: &mut egui::Ui, id: &str) {
             if p.total > 0 {
                 let fraction = p.done as f32 / p.total as f32;
                 let text = app.locale.fmt_args("options.assets.progress", &[&human_size(p.done), &human_size(p.total)]);
-                ui.add(egui::ProgressBar::new(fraction).text(text).desired_width(320.0));
+                ui.add(egui::ProgressBar::new(fraction).text(text).desired_width(ui.available_width().min(320.0)));
             } else {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0));
@@ -1596,9 +1766,9 @@ fn backdrop_row(
     label: &str,
     salt: &str,
     value: &mut glossa_core::config::Backdrop,
+    supported: bool,
 ) {
     use glossa_core::config::Backdrop;
-    let supported = crate::style::backdrops_supported(&app.engine.config());
     let keys = glossa_platform::shell::SHELL.backdrop_names;
     let names = [
         (Backdrop::None, app.t("options.backdrop.none")),
@@ -1868,7 +2038,7 @@ fn ai_tools(
             ui.label(app.locale.fmt("options.ai.models", &list.len().to_string()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 crate::dropdown::ComboBox::from_id_salt(("ai-models", id))
-                    .width(320.0)
+                    .width(ui.available_width().min(320.0))
                     .height(360.0)
                     .selected_text(if current.is_empty() { app.t("options.ai.pick_model") } else { current.clone() })
                     .show_ui(ui, |ui| {
@@ -1909,13 +2079,37 @@ fn poll_ai_task(app: &GlossaApp, st: &mut OptionsState) {
 
 fn languages(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     let d = &mut st.draft.languages;
-    let mut langs: Vec<LangId> = LangId::all().collect();
-    crate::langs::sort(&mut langs);
-    let per_col = langs.len().div_ceil(4);
-    egui::Grid::new("langs").num_columns(4).spacing(vec2(18.0, 2.0)).show(ui, |ui| {
-        for r in 0..per_col {
-            for col in 0..4 {
-                if let Some(l) = langs.get(col * per_col + r) {
+    group(ui, &app.look, &app.t("options.languages.available"), |ui| {
+        hint(ui, &app.look, &app.t("options.languages.hint"));
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut st.language_filter)
+                    .hint_text(app.t("options.find.language"))
+                    .desired_width(CONTROL_W),
+            );
+            if !st.language_filter.is_empty() && ui.button(app.t("options.find.clear")).clicked() {
+                st.language_filter.clear();
+            }
+            if ui.button(app.t("options.languages.toggle_all")).clicked() {
+                if d.disabled.is_empty() {
+                    d.disabled = LangId::all().collect();
+                } else {
+                    d.disabled.clear();
+                }
+            }
+        });
+        let needle = st.language_filter.trim().to_lowercase();
+        let mut langs: Vec<_> = LangId::all().filter(|l| crate::langs::matches(*l, &needle)).collect();
+        if langs.is_empty() {
+            ui.label(app.t("options.find.language_empty"));
+            return;
+        }
+        crate::langs::sort(&mut langs);
+        let columns = ((ui.available_width() / 178.0) as usize).clamp(1, 5);
+        let per_col = langs.len().div_ceil(columns);
+        ui.columns(columns, |cols| {
+            for (ui, langs) in cols.iter_mut().zip(langs.chunks(per_col)) {
+                for l in langs {
                     let mut on = !d.disabled.contains(l);
                     if ui.checkbox(&mut on, crate::langs::name(*l)).on_hover_text(l.native_name()).changed() {
                         if on {
@@ -1924,31 +2118,16 @@ fn languages(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                             d.disabled.push(*l);
                         }
                     }
-                } else {
-                    ui.label("");
                 }
             }
-            ui.end_row();
-        }
+        });
     });
-    ui.add_space(6.0);
-    if ui
-        .add_sized(vec2(ui.available_width(), 26.0), egui::Button::new(app.t("options.languages.toggle_all")))
-        .clicked()
-    {
-        if d.disabled.is_empty() {
-            d.disabled = LangId::all().collect();
-        } else {
-            d.disabled.clear();
-        }
-    }
 }
 
 fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     let look = app.look.clone();
-    appearance_preview(app, ui, &look, &st.draft);
     let d = &mut st.draft;
-    group(ui, &look, &app.t("options.appearance.general"), |ui| {
+    group(ui, &look, &app.t("options.view.theme"), |ui| {
         ui.checkbox(&mut d.appearance.custom_frame, app.t("options.appearance.window_style"));
         // Light and dark themes for a system that switches, or one theme.
         let system_dark = app.engine.system_dark();
@@ -1972,7 +2151,7 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 theme_picker(app, ui, "theme", &mut d.appearance.theme);
             });
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button(app.t("options.appearance.edit_theme")).clicked() {
                 // The theme in effect now is the one edited. Built-in themes
                 // are exported to the user's theme folder as an editable
@@ -2005,39 +2184,44 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 app.engine.refresh_catalogs();
             }
         });
-        row(ui, &app.t("options.appearance.ui_scale"), |ui| {
-            ui.add(egui::Slider::new(&mut d.appearance.ui_scale, 0.75..=2.0).step_by(0.05));
-        });
-        row(ui, &app.t("options.appearance.window_transparency"), |ui| {
-            ui.add(egui::Slider::new(&mut d.appearance.window_transparency, 0..=90));
-        });
-        backdrop_row(app, ui, &app.t("options.appearance.backdrop"), "backdrop", &mut d.appearance.backdrop);
-        let has_backdrop = d.appearance.backdrop != glossa_core::config::Backdrop::None;
-        backdrop_opacity_row(app, ui, &look, has_backdrop, &mut d.appearance.backdrop_opacity);
-        row(ui, &app.t("options.appearance.icon_scale"), |ui| {
-            ui.add(egui::Slider::new(&mut d.appearance.icon_scale, 0.75..=2.5).step_by(0.05));
-        });
-        row(ui, &app.t("options.appearance.renderer"), |ui| {
-            use glossa_core::config::Renderer;
-            let names = [
-                (Renderer::OpenGl, app.t("options.appearance.renderer_opengl")),
-                (Renderer::Gpu, app.t("options.appearance.renderer_gpu")),
-                (Renderer::Software, app.t("options.appearance.renderer_software")),
-            ];
-            let cur =
-                names.iter().find(|(r, _)| *r == d.appearance.renderer).map(|(_, n)| n.clone()).unwrap_or_default();
-            crate::dropdown::ComboBox::from_id_salt("renderer").width(CONTROL_W).selected_text(cur).show_ui(ui, |ui| {
-                for (r, n) in names {
-                    ui.selectable_value(&mut d.appearance.renderer, r, n);
+    });
+    group(ui, &look, &app.t("options.view.scale"), |ui| {
+        for (key, value, range) in [
+            ("options.appearance.ui_scale", &mut d.appearance.ui_scale, 0.75..=2.0),
+            ("options.view.text", &mut d.appearance.text_scale, 0.5..=4.0),
+            ("options.appearance.icon_scale", &mut d.appearance.icon_scale, 0.75..=2.5),
+            ("options.view.keyboard", &mut d.appearance.keyboard_scale, 0.5..=3.0),
+        ] {
+            row(ui, &app.t(key), |ui| {
+                let mut percent = (*value * 100.0).round();
+                if ui
+                    .add(
+                        egui::Slider::new(&mut percent, *range.start() * 100.0..=*range.end() * 100.0)
+                            .integer()
+                            .step_by(5.0)
+                            .suffix(" %"),
+                    )
+                    .changed()
+                {
+                    *value = percent / 100.0;
                 }
             });
-        });
-        hint(ui, &look, &app.t("options.appearance.renderer_hint"));
-        row(ui, &app.t("options.appearance.unload_after"), |ui| {
-            ui.add(egui::DragValue::new(&mut d.appearance.unload_graphics_after_secs).range(0..=3600));
-        });
-        ui.label(RichText::new(app.t("options.appearance.unload_hint")).small().color(look.weak_text()));
+        }
     });
+    let supported = crate::style::backdrops_supported(d);
+    group(ui, &look, &app.t("options.view.material"), |ui| {
+        backdrop_row(app, ui, &app.t("options.appearance.backdrop"), "backdrop", &mut d.appearance.backdrop, supported);
+        let has_backdrop = supported && d.appearance.backdrop.is_some();
+        if has_backdrop {
+            backdrop_opacity_row(app, ui, &look, true, &mut d.appearance.backdrop_opacity);
+            hint(ui, &look, &app.t("options.view.backdrop"));
+        } else {
+            row(ui, &app.t("options.appearance.window_transparency"), |ui| {
+                ui.add(egui::Slider::new(&mut d.appearance.window_transparency, 0..=90).suffix(" %"));
+            });
+        }
+    });
+    let theme = app.engine.theme(d.appearance.effective_theme(app.engine.system_dark()));
     let p = &mut d.appearance.popup;
     group(ui, &look, &app.t("options.appearance.popup_group"), |ui| {
         ui.checkbox(&mut p.auto_size, app.t("options.appearance.auto_size"));
@@ -2045,17 +2229,6 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
         ui.checkbox(&mut p.activate_on_open, app.t("options.appearance.activate"));
         ui.checkbox(&mut p.pin_when_dragging, app.t("options.appearance.pin_when_dragging"));
         ui.checkbox(&mut p.open_main_too, app.t("options.appearance.open_main_too"));
-        ui.checkbox(&mut p.show_border, app.t("options.appearance.show_border"));
-        backdrop_row(app, ui, &app.t("options.appearance.popup_backdrop"), "popup-backdrop", &mut p.backdrop);
-        let has_backdrop = p.backdrop != glossa_core::config::Backdrop::None;
-        backdrop_opacity_row(app, ui, &look, has_backdrop, &mut p.backdrop_opacity);
-        row(ui, &app.t("options.appearance.popup_icon_scale"), |ui| {
-            ui.add(egui::Slider::new(&mut p.icon_scale, 0.75..=2.5).step_by(0.05));
-        });
-        row(ui, &app.t("options.appearance.popup_shade"), |ui| {
-            ui.add(egui::Slider::new(&mut p.shade, 0..=90));
-        });
-        hint(ui, &look, &app.t("options.appearance.popup_shade_hint"));
         row(ui, &app.t("options.appearance.auto_hide"), |ui| {
             ui.label(app.t("options.appearance.seconds"));
             ui.add(egui::DragValue::new(&mut p.auto_hide_secs).range(0..=600));
@@ -2064,16 +2237,45 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
             ui.checkbox(&mut p.close_on_outside_click, app.t("options.appearance.close_on_outside_click"));
             hint(ui, &look, &app.t("options.appearance.close_on_outside_click_hint"));
         }
+        row(ui, &app.t("options.appearance.popup_width"), |ui| {
+            let (max, min) = (app.t("options.appearance.width_max"), app.t("options.appearance.width_min"));
+            if ui.add(egui::DragValue::new(&mut p.max_width).range(200.0..=1600.0).prefix(max)).changed() {
+                p.min_width = p.min_width.min(p.max_width);
+            }
+            if ui.add(egui::DragValue::new(&mut p.min_width).range(120.0..=1200.0).prefix(min)).changed() {
+                p.max_width = p.max_width.max(p.min_width);
+            }
+        });
+        row(ui, &app.t("options.extra.popup_height"), |ui| {
+            ui.add(egui::DragValue::new(&mut p.max_height).range(80.0..=4000.0));
+        });
+    });
+    group(ui, &look, &app.t("options.view.popup_style"), |ui| {
+        ui.checkbox(&mut p.show_border, app.t("options.appearance.show_border"));
+        backdrop_row(
+            app,
+            ui,
+            &app.t("options.appearance.popup_backdrop"),
+            "popup-backdrop",
+            &mut p.backdrop,
+            supported,
+        );
+        let has_backdrop = supported && p.backdrop.is_some();
+        if has_backdrop {
+            backdrop_opacity_row(app, ui, &look, true, &mut p.backdrop_opacity);
+        }
+        row(ui, &app.t("options.appearance.popup_icon_scale"), |ui| {
+            ui.add(egui::Slider::new(&mut p.icon_scale, 0.75..=2.5).step_by(0.05));
+        });
+        row(ui, &app.t("options.appearance.popup_shade"), |ui| {
+            ui.add(egui::Slider::new(&mut p.shade, 0..=90));
+        });
+        hint(ui, &look, &app.t("options.appearance.popup_shade_hint"));
         row(ui, &app.t("options.appearance.transparency"), |ui| {
             ui.add(egui::Slider::new(&mut p.transparency, 0..=90));
         });
         row(ui, &app.t("options.appearance.frame_thickness"), |ui| {
             ui.add(egui::Slider::new(&mut p.frame_thickness, 0.0..=8.0).step_by(1.0));
-        });
-        row(ui, &app.t("options.appearance.popup_width"), |ui| {
-            let (max, min) = (app.t("options.appearance.width_max"), app.t("options.appearance.width_min"));
-            ui.add(egui::DragValue::new(&mut p.max_width).range(200.0..=1600.0).prefix(max));
-            ui.add(egui::DragValue::new(&mut p.min_width).range(120.0..=1200.0).prefix(min));
         });
         row(ui, &app.t("options.appearance.icons"), |ui| {
             use crate::icons::Icon;
@@ -2106,23 +2308,53 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 &app.t("options.appearance.icon_dictionary"),
             );
         });
-        // As in the classic page: own colours only without window style.
-        ui.add_enabled_ui(!d.appearance.custom_frame, |ui| {
-            ui.horizontal(|ui| {
+        if d.appearance.custom_frame {
+            hint(ui, &look, &app.t("options.view.custom"));
+        } else {
+            ui.horizontal_wrapped(|ui| {
                 for (key, slot, fallback) in [
-                    ("options.appearance.back_color", &mut p.back, look.theme.popup.back),
-                    ("options.appearance.text_color", &mut p.text, look.theme.popup.text),
-                    ("options.appearance.frame_color", &mut p.frame, look.theme.popup.frame),
+                    ("options.appearance.back_color", &mut p.back, theme.popup.back),
+                    ("options.appearance.text_color", &mut p.text, theme.popup.text),
+                    ("options.appearance.frame_color", &mut p.frame, theme.popup.frame),
                 ] {
                     ui.label(app.t(key));
                     let mut col = slot.unwrap_or(fallback);
                     if crate::widgets::color_edit(ui, &mut col) {
                         *slot = Some(col);
                     }
-                    ui.add_space(10.0);
+                }
+                if ui.button(app.t("options.view.reset")).clicked() {
+                    p.back = None;
+                    p.text = None;
+                    p.frame = None;
+                }
+            });
+        }
+    });
+    group(ui, &look, &app.t("options.view.performance"), |ui| {
+        row(ui, &app.t("options.appearance.renderer"), |ui| {
+            use glossa_core::config::Renderer;
+            let names = [
+                (Renderer::OpenGl, app.t("options.appearance.renderer_opengl")),
+                (Renderer::Gpu, app.t("options.appearance.renderer_gpu")),
+                (Renderer::Software, app.t("options.appearance.renderer_software")),
+            ];
+            let cur =
+                names.iter().find(|(r, _)| *r == d.appearance.renderer).map(|(_, n)| n.clone()).unwrap_or_default();
+            crate::dropdown::ComboBox::from_id_salt("renderer").width(CONTROL_W).selected_text(cur).show_ui(ui, |ui| {
+                for (r, n) in names {
+                    ui.selectable_value(&mut d.appearance.renderer, r, n);
                 }
             });
         });
+        hint(ui, &look, &app.t("options.appearance.renderer_hint"));
+        row(ui, &app.t("options.appearance.unload_after"), |ui| {
+            ui.add(egui::DragValue::new(&mut d.appearance.unload_graphics_after_secs).range(0..=3600));
+        });
+        ui.label(RichText::new(app.t("options.appearance.unload_hint")).small().color(look.weak_text()));
+    });
+    group(ui, &look, &app.t("options.extra.reader"), |ui| {
+        crate::settings_extra::reader(app, ui, &look, &mut st.draft.appearance.reader);
     });
 }
 
@@ -2143,7 +2375,7 @@ fn exceptions(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
             }
         },
     );
-    let mut selected: Option<usize> = ui.data(|dd| dd.get_temp(egui::Id::unique("exc-sel")));
+    let mut selected = st.exception_selection.filter(|i| *i < e.rules.len());
     // Where the system names no window classes (macOS) a rule is just a
     // program, so the class column, its field and smart detection (which
     // looks at classes) are left out.
@@ -2152,44 +2384,58 @@ fn exceptions(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     if e.rules.is_empty() {
         ui.label(RichText::new(app.t("options.exceptions.empty")).weak());
     } else {
-        egui::Grid::new("exc").num_columns(columns).striped(true).min_col_width(260.0).show(ui, |ui| {
-            ui.label(RichText::new(app.t("options.exceptions.program")).strong());
-            if classes {
-                ui.label(RichText::new(app.t("options.exceptions.window_class")).strong());
-            }
-            ui.end_row();
-            for (i, r) in e.rules.iter().enumerate() {
-                let p = if r.program.is_empty() { any_prog.clone() } else { r.program.clone() };
-                if ui.selectable_label(selected == Some(i), p).clicked() {
-                    selected = Some(i);
-                }
+        let width = ui.available_width() / columns as f32 - 12.0;
+        egui::Grid::new("exc").num_columns(columns).striped(true).min_col_width(width).max_col_width(width).show(
+            ui,
+            |ui| {
+                ui.label(RichText::new(app.t("options.exceptions.program")).strong());
                 if classes {
-                    ui.label(if r.window_class.is_empty() { any_win.clone() } else { r.window_class.clone() });
+                    ui.label(RichText::new(app.t("options.exceptions.window_class")).strong());
                 }
                 ui.end_row();
+                for (i, r) in e.rules.iter().enumerate() {
+                    let p = if r.program.is_empty() { any_prog.clone() } else { r.program.clone() };
+                    if ui.selectable_label(selected == Some(i), p).clicked() {
+                        selected = Some(i);
+                    }
+                    if classes
+                        && ui
+                            .selectable_label(
+                                selected == Some(i),
+                                if r.window_class.is_empty() { &any_win } else { &r.window_class },
+                            )
+                            .clicked()
+                    {
+                        selected = Some(i);
+                    }
+                    ui.end_row();
+                }
+            },
+        );
+    }
+    ui.add_enabled_ui(st.exception_edit.is_none(), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(app.t("options.exceptions.add")).clicked() {
+                st.exception_edit = Some((None, ExceptionRule { program: String::new(), window_class: String::new() }));
+            }
+            if ui.add_enabled(selected.is_some(), egui::Button::new(app.t("options.exceptions.modify"))).clicked() {
+                if let Some(i) = selected {
+                    st.exception_edit = Some((Some(i), e.rules[i].clone()));
+                }
+            }
+            if ui.add_enabled(selected.is_some(), egui::Button::new(app.t("options.exceptions.delete"))).clicked() {
+                if let Some(i) = selected.filter(|i| *i < e.rules.len()) {
+                    e.rules.remove(i);
+                    selected = None;
+                }
             }
         });
-    }
-    ui.data_mut(|dd| dd.insert_temp(egui::Id::unique("exc-sel"), selected));
-    ui.horizontal(|ui| {
-        if ui.button(app.t("options.exceptions.add")).clicked() {
-            st.exception_edit = Some((None, ExceptionRule { program: String::new(), window_class: String::new() }));
-        }
-        if ui.add_enabled(selected.is_some(), egui::Button::new(app.t("options.exceptions.modify"))).clicked() {
-            if let Some(i) = selected {
-                st.exception_edit = Some((Some(i), e.rules[i].clone()));
-            }
-        }
-        if ui.add_enabled(selected.is_some(), egui::Button::new(app.t("options.exceptions.delete"))).clicked() {
-            if let Some(i) = selected.filter(|i| *i < e.rules.len()) {
-                e.rules.remove(i);
-            }
-        }
     });
+    st.exception_selection = selected;
     if let Some((index, mut rule)) = st.exception_edit.take() {
         let mut done = false;
         let mut cancel = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut rule.program)
                     .hint_text(glossa_platform::shell::SHELL.program_example)
@@ -2197,7 +2443,9 @@ fn exceptions(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
             );
             if classes {
                 ui.add(
-                    egui::TextEdit::singleline(&mut rule.window_class).hint_text("WindowClass").desired_width(200.0),
+                    egui::TextEdit::singleline(&mut rule.window_class)
+                        .hint_text(app.t("options.exceptions.window_class"))
+                        .desired_width(200.0),
                 );
             }
             if ui.button(app.t("options.ok")).clicked() {
@@ -2243,6 +2491,11 @@ fn advanced(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
             );
         });
         hint(ui, &look, &app.t("options.advanced.browser_hint"));
+        row(ui, &app.t("options.extra.zoom"), |ui| {
+            ui.add(egui::DragValue::new(&mut d.dictionary.zoom).range(50..=400).suffix("%"));
+        });
+        ui.checkbox(&mut d.advanced.clipboard_as_selection, app.t("options.extra.clipboard"));
+        hint(ui, &look, &app.t("options.extra.privacy"));
         row(ui, &app.t("options.advanced.copy_action"), |ui| {
             // Cmd+C on macOS, which has no Insert key: Ctrl+Insert is offered
             // only where the command key is Ctrl (or when already chosen).
@@ -2433,6 +2686,9 @@ fn ocr(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 ui.label(RichText::new(app.locale.fmt("options.ocr.ai_hint", &name)).small().color(look.weak_text()));
                 if ui.small_button(app.t("options.ocr.ai_settings")).clicked() {
                     st.selected_service = Some(d.provider.clone());
+                    st.service_group = Capabilities::OCR;
+                    st.ai_open = false;
+                    st.presets_tab = false;
                     st.page = Page::Services;
                 }
             });
@@ -2452,7 +2708,10 @@ fn ocr(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 d.language = l;
             }
         });
+    });
+    group(ui, &look, &app.t("options.ocr.output"), |ui| {
         ui.checkbox(&mut d.translate_after, app.t("options.ocr.translate_after"));
+        ui.checkbox(&mut d.mark_translated_regions, app.t("options.extra.mark"));
         ui.checkbox(&mut d.preserve_line_breaks, app.t("options.ocr.keep_line_breaks"));
         ui.checkbox(&mut d.copy_joined_lines, app.t("options.ocr.copy_joined"));
         {
@@ -2470,24 +2729,29 @@ fn ocr(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 ui.radio_value(&mut d.translate_with, T::Translator, app.t("options.ocr.translate_with_translator"));
             });
         }
+    });
+    group(ui, &look, &app.t("options.ocr.capture"), |ui| {
         row(ui, &app.t("options.ocr.watch_interval"), |ui| {
             ui.add(egui::DragValue::new(&mut d.watch_interval_ms).range(200..=60000));
         });
-        ui.horizontal(|ui| {
-            ui.label(app.t("options.ocr.save_dir"));
-            let shown = d.save_image_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "—".into());
-            ui.label(RichText::new(shown).small());
-            if ui.button("…").clicked() {
-                d.save_image_dir = rfd::FileDialog::new().pick_folder();
+        ui.label(app.t("options.ocr.save_dir"));
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(app.t("options.edit.choose")).clicked() {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    d.save_image_dir = Some(path);
+                }
             }
             if d.save_image_dir.is_some() && ui.button(app.t("history.clear")).clicked() {
                 d.save_image_dir = None;
             }
         });
+        let shown =
+            d.save_image_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| app.t("options.edit.unset"));
+        hint(ui, &look, &shown);
     });
-    group(ui, &look, "Google Lens", |ui| {
+    group(ui, &look, &app.t("options.ocr.lens"), |ui| {
         let l = &mut d.lens;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut l.mode, LensMode::Auto, app.t("options.ocr.lens_auto"));
             ui.radio_value(&mut l.mode, LensMode::Native, app.t("options.ocr.lens_native"));
             ui.radio_value(&mut l.mode, LensMode::Daemon, app.t("options.ocr.lens_daemon"));
@@ -2661,14 +2925,19 @@ fn modules(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 // A path starts as the usual command, for the user to edit.
                 d.modules.python = if picked == 3 { "python3".into() } else { names[picked].0.into() };
             }
-            if picked == 3 {
+        });
+        if matches!(
+            glossa_modules::python_env::PythonChoice::parse(&d.modules.python),
+            glossa_modules::python_env::PythonChoice::Path(_)
+        ) {
+            row(ui, &app.t("options.modules.python_path"), |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut d.modules.python)
                         .hint_text(app.t("options.modules.python_hint"))
-                        .desired_width(200.0),
+                        .desired_width(CONTROL_W),
                 );
-            }
-        });
+            });
+        }
         ui.label(RichText::new(app.t("options.modules.python_note")).small().color(look.weak_text()));
         row(ui, &app.t("options.modules.java"), |ui| {
             ui.add(
@@ -2683,16 +2952,15 @@ fn modules(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
         ui.checkbox(&mut d.modules.auto_download_assets, app.t("options.modules.auto_download"));
     });
     group(ui, &look, &app.t("options.modules.classic"), |ui| {
-        ui.horizontal(|ui| {
-            let shown = d.classic.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "—".into());
-            ui.label(shown);
+        let shown =
+            d.classic.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| app.t("options.edit.unset"));
+        hint(ui, &look, &shown);
+        ui.horizontal_wrapped(|ui| {
             if ui.button(app.t("options.modules.choose")).clicked() {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     d.classic.path = Some(dir);
                 }
             }
-        });
-        ui.horizontal(|ui| {
             ui.checkbox(&mut d.classic.use_services, app.t("options.modules.use_services"));
             ui.checkbox(&mut d.classic.use_themes, app.t("options.modules.use_themes"));
             ui.checkbox(&mut d.classic.use_locales, app.t("options.modules.use_locales"));
@@ -2714,7 +2982,7 @@ fn modules(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     });
     group(ui, &look, &app.t("options.modules.folders"), |ui| {
         let user_dir = app.engine.paths().user_module_dir();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button(app.t("options.modules.open_folder")).clicked() {
                 let _ = std::fs::create_dir_all(&user_dir);
                 let _ = crate::app::open_with_system(&user_dir.to_string_lossy());
@@ -2742,7 +3010,7 @@ fn modules(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
             }
         });
         for dir in d.modules.dirs.clone() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(dir.display().to_string());
                 if ui.small_button(app.t("options.remove")).clicked() {
                     d.modules.dirs.retain(|x| *x != dir);
@@ -3068,48 +3336,62 @@ fn install(app: &mut GlossaApp, path: std::path::PathBuf) {
 fn api(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     let look = app.look.clone();
     let s = &mut st.draft.server;
-    ui.checkbox(&mut s.enabled, app.t("options.server.enable"));
-    row(ui, &app.t("options.server.listen_on"), |ui| {
-        ui.add(egui::TextEdit::singleline(&mut s.bind).desired_width(220.0));
-    });
-    row(ui, &app.t("options.server.token"), |ui| {
-        if ui.button(app.t("options.server.regenerate")).clicked() {
-            s.token = glossa_engine::random_token();
+    group(ui, &look, &app.t("options.edit.credentials"), |ui| {
+        if glossa_engine::dbus::SUPPORTED {
+            ui.checkbox(&mut s.dbus, app.t("options.extra.dbus"));
         }
-        ui.add(egui::TextEdit::singleline(&mut s.token).password(!st.show_secrets).desired_width(320.0));
-    });
-    ui.checkbox(&mut st.show_secrets, app.t("options.server.show_token"));
-    // What is running now; turning it on or off takes a restart.
-    match (&app.server_error, app.server_running()) {
-        (Some(e), _) => {
-            ui.label(RichText::new(app.locale.fmt("options.server.not_running", e)).color(look.error()));
-        }
-        (None, true) => {
-            ui.label(RichText::new(app.t("options.server.running")).color(look.weak_text()));
-        }
-        (None, false) => {
-            ui.label(RichText::new(app.t("options.server.stopped")).color(look.weak_text()));
-        }
-    }
-    ui.add_space(8.0);
-    ui.label(app.t("options.server.bind_hint"));
-    for (what, path) in [
-        ("options.server.cmd_popup", "/v1/action/show_popup"),
-        ("options.server.cmd_ocr", "/v1/action/text_recognition"),
-        ("options.server.cmd_ocr_translate", "/v1/action/recognize_and_translate"),
-        ("options.server.cmd_main", "/v1/action/show_main_window"),
-    ] {
-        let cmd = format!("{CURL} -s -H \"Authorization: Bearer {}\" \"http://{}{path}\"", s.token, s.bind);
-        ui.horizontal(|ui| {
-            if crate::icons::sized_button(ui, &app.look, crate::icons::Icon::Copy, &app.t("edit.copy"), 18.0, true)
-                .clicked()
-            {
-                ui.ctx().copy_text(cmd.clone());
-            }
-            ui.label(RichText::new(app.t(what)).small());
+        ui.checkbox(&mut s.enabled, app.t("options.server.enable"));
+        row(ui, &app.t("options.server.listen_on"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut s.bind).desired_width(220.0));
         });
-        ui.code(if st.show_secrets { cmd } else { cmd.replace(&s.token, "<token>") });
-    }
+        row(ui, &app.t("options.server.token"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut s.token).password(!st.show_secrets).desired_width(CONTROL_W));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut st.show_secrets, app.t("options.server.show_token"));
+            if ui.button(app.t("options.server.regenerate")).clicked() {
+                s.token = glossa_engine::random_token();
+            }
+        });
+        // What is running now; turning it on or off takes a restart.
+        match (&app.server_error, app.server_running()) {
+            (Some(e), _) => {
+                ui.label(RichText::new(app.locale.fmt("options.server.not_running", e)).color(look.error()));
+            }
+            (None, true) => {
+                ui.label(RichText::new(app.t("options.server.running")).color(look.weak_text()));
+            }
+            (None, false) => {
+                ui.label(RichText::new(app.t("options.server.stopped")).color(look.weak_text()));
+            }
+        }
+        ui.add_space(8.0);
+    });
+    group(ui, &look, &app.t("options.edit.commands"), |ui| {
+        ui.label(app.t("options.server.bind_hint"));
+        for (what, path) in [
+            ("options.server.cmd_popup", "/v1/action/show_popup"),
+            ("options.server.cmd_ocr", "/v1/action/text_recognition"),
+            ("options.server.cmd_ocr_translate", "/v1/action/recognize_and_translate"),
+            ("options.server.cmd_main", "/v1/action/show_main_window"),
+        ] {
+            let cmd = format!("{CURL} -s -H \"Authorization: Bearer {}\" \"http://{}{path}\"", s.token, s.bind);
+            ui.horizontal(|ui| {
+                if crate::icons::sized_button(ui, &app.look, crate::icons::Icon::Copy, &app.t("edit.copy"), 18.0, true)
+                    .clicked()
+                {
+                    ui.ctx().copy_text(cmd.clone());
+                }
+                ui.label(RichText::new(app.t(what)).small());
+            });
+            let shown = if st.show_secrets {
+                cmd
+            } else {
+                format!("{CURL} -s -H \"Authorization: Bearer <token>\" \"http://{}{path}\"", s.bind)
+            };
+            ui.add(egui::Label::new(RichText::new(shown).monospace()).wrap());
+        }
+    });
 }
 
 /// What the system lets Glossa do, with a way to ask for what is missing.
@@ -3170,7 +3452,7 @@ fn updates(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     }
     let newer = state.newer_than(glossa_core::VERSION).cloned();
     if let Some(release) = &newer {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(app.locale.fmt("msg.update_available", &release.version)).strong());
             if ui.button(app.t("options.updates.open_release")).clicked() {
                 app.open_url(&release.url);

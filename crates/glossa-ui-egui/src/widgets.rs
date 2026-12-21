@@ -424,19 +424,11 @@ pub fn group<R>(ui: &mut Ui, look: &Look, title: &str, add: impl FnOnce(&mut Ui)
     resp.inner
 }
 
-/// A row: label on the left, control on the right, like the classic pages.
-pub fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
-    });
-}
-
 /// A colour swatch that opens a picker.
 pub fn color_edit(ui: &mut Ui, color: &mut glossa_core::Color) -> bool {
     let mut c32 = c(*color);
     let changed =
-        egui::color_picker::color_edit_button_srgba(ui, &mut c32, egui::color_picker::Alpha::Opaque).changed();
+        egui::color_picker::color_edit_button_srgba(ui, &mut c32, egui::color_picker::Alpha::OnlyBlend).changed();
     if changed {
         *color = crate::style::from32(c32);
     }
@@ -494,6 +486,14 @@ pub fn hotkey_label(hotkey: &Hotkey) -> String {
     hotkey_parts(hotkey).join("+")
 }
 
+fn recording_id() -> egui::Id {
+    egui::Id::unique("editing-hotkey")
+}
+
+pub fn recording_hotkey(ui: &Ui) -> bool {
+    ui.data(|d| d.get_temp::<egui::Id>(recording_id()).is_some())
+}
+
 /// Click the field for immediate physical recording, or the keyboard
 /// button to compose a shortcut without triggering it on the desktop.
 pub fn hotkey_field(
@@ -505,7 +505,7 @@ pub fn hotkey_field(
     preview: bool,
 ) -> Option<Option<Hotkey>> {
     let id = hotkey_capture_id(ui, salt);
-    let active = egui::Id::unique("editing-hotkey");
+    let active = recording_id();
     let recording = ui.data(|d| d.get_temp::<egui::Id>(active) == Some(id));
     let label = if recording {
         app.t("options.hotkeys.record")
