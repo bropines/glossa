@@ -41,6 +41,8 @@ the notes of its GitHub release.
   integrated GPU to reduce memory usage on dual-GPU laptops.
 - Reduced CPU overhead for software rendering (WARP) by disabling dithering
   and low-latency frame queuing.
+- Wikipedia and Wiktionary now identify Glossa in the HTTP User-Agent
+  so Wikimedia can recognise the client when applying request limits.
 
 ## [0.2.0] - 2026-12-22
 
