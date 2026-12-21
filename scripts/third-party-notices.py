@@ -108,6 +108,7 @@ STANDARD_TEXTS = {
 # repository into scripts/licenses/ (its README.md says from where):
 # repository -> licence expression -> files.
 REPOSITORY_TEXTS = {
+    "https://github.com/harfbuzz/harfrust": {"MIT": ("harfrust-MIT.txt",)},
     "https://github.com/madsmtm/objc2": {
         "MIT": ("objc2-LICENSE-MIT.txt",),
         "Zlib OR Apache-2.0 OR MIT": ("objc2-LICENSE-APACHE.txt", "objc2-LICENSE-MIT.txt", "objc2-LICENSE-ZLIB.txt"),
@@ -248,8 +249,8 @@ def die(message):
 # --- the dependency graph ----------------------------------------------------
 
 
-def metadata(target):
-    cmd = ["cargo", "metadata", "--format-version", "1", "--locked", "--manifest-path", os.path.join(ROOT, "Cargo.toml")]
+def metadata(target, project=ROOT):
+    cmd = ["cargo", "metadata", "--format-version", "1", "--locked", "--manifest-path", os.path.join(project, "Cargo.toml")]
     if target:
         cmd += ["--filter-platform", target]
     try:
@@ -268,7 +269,7 @@ def is_proc_macro(package):
     return any("proc-macro" in t["kind"] for t in package["targets"])
 
 
-def shipped(meta):
+def shipped(meta, root_names=ROOTS):
     """(third-party packages in the binaries, the workspace's own, edges).
 
     Edges map a package id to the ids of its normal dependencies that ship.
@@ -276,9 +277,9 @@ def shipped(meta):
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     packages = {p["id"]: p for p in meta["packages"]}
     members = set(meta["workspace_members"])
-    roots = [i for i in members if packages[i]["name"] in ROOTS]
-    if len(roots) != len(ROOTS):
-        die(f"the workspace does not have all of {', '.join(ROOTS)}")
+    roots = [i for i in members if packages[i]["name"] in root_names]
+    if len(roots) != len(root_names):
+        die(f"the workspace does not have all of {', '.join(root_names)}")
     seen, todo, edges = set(), list(roots), {}
     while todo:
         pid = todo.pop()
@@ -764,15 +765,23 @@ def main():
     ap.add_argument("--check", action="store_true", help="check the licences against the allow-list and write nothing")
     ap.add_argument("--sbom", metavar="FILE", help="also write a CycloneDX SBOM to FILE")
     ap.add_argument("--summary", action="store_true", help="print counts instead of the notices")
+    ap.add_argument("--gpui", action="store_true", help="check the standalone GPUI experiment with --check")
     args = ap.parse_args()
+    if args.gpui and not args.check:
+        ap.error("--gpui requires --check")
     # UTF-8 and Unix line ends everywhere: Windows' console encoding cannot
     # hold every name in the licence files.
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 
     if args.check:
         failures = 0
-        for target in args.target or RELEASE_TARGETS:
-            third, _own, _edges = shipped(metadata(target))
+        project, roots, targets = ROOT, ROOTS, RELEASE_TARGETS
+        if args.gpui:
+            project = os.path.join(ROOT, "experiments", "gpui")
+            roots = ("glossa-gpui",)
+            targets = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu")
+        for target in args.target or targets:
+            third, _own, _edges = shipped(metadata(target, project), roots)
             rows, _texts = collect(third)
             bad = [r for r in rows if r["problem"] or not r["refs"]]
             for r in bad:

@@ -9,6 +9,8 @@ the notes of its GitHub release.
 
 ### Added
 
+- A standalone GPUI popup experiment for Windows and Linux is available
+  under `experiments/gpui`. Desktop releases continue to use egui.
 - Install the latest stable release with one command on Windows or Linux.
   Both installers check the download against the release checksums. The
   Linux installer adds menu and command-line entries without root access.

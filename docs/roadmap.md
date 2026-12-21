@@ -2,15 +2,13 @@
 
 ## Translation popup
 
-Keep egui as the shipping interface. Try GPUI in a separate experimental
-popup using the same [engine and platform services](architecture.md).
-Decide whether to go further from measurements of the popup.
+Keep egui as the shipping interface. The [GPUI popup](../experiments/gpui/README.md)
+is an isolated experiment with its own dependencies. It runs on Windows,
+X11 and Wayland. The next comparison needs the full translation path.
 
-1. **Check the build first.** [Arke](https://github.com/Koimsurai/Arke/blob/main/Cargo.toml)
-   uses a pinned GPUI snapshot with [local patches](https://github.com/Koimsurai/Arke/blob/main/third_party/README.md).
-   Its [Windows shader build](https://github.com/Koimsurai/Arke/blob/main/third_party/gpui-pre-windows/build.rs)
-   runs on a Windows host. Prove a release build for the Windows GNU target
-   from Debian WSL before investing in widgets.
+1. **Keep the build reproducible.** Verify the Windows GNU cross-build
+   and shader compilation when updating GPUI. Recheck Arabic shaping and
+   the cost of software rendering before considering a switch.
 2. **Preserve compatibility.** Keep a working OpenGL path and software
    rendering. Retain egui wherever the prototype cannot provide them.
    Check the [supported systems and architectures](install.md), including
