@@ -86,6 +86,51 @@ pub struct TranslatedLine {
     pub angle: f32,
 }
 
+impl crate::Engine {
+    /// Translate the original text again without capturing a picture or
+    /// submitting one to an OCR service. Keep the provider's paragraph
+    /// geometry, but discard its line breaks in the previous language.
+    /// This blocks until the active translation service replies.
+    pub fn retranslate_in_place(
+        &self,
+        source: &crate::OcrOutcome,
+        to: glossa_core::LangId,
+        cancel: &glossa_modules::CancelToken,
+    ) -> glossa_core::Result<crate::OcrOutcome> {
+        use glossa_core::{Error, LangId, LangPair};
+
+        let texts: Vec<_> = source.blocks.iter().map(|b| b.source.clone()).collect();
+        if texts.is_empty() || texts.iter().all(|s| s.trim().is_empty()) {
+            return Err(Error::NoTextRecognised);
+        }
+        let from = source
+            .ocr
+            .detected_lang
+            .filter(|l| l.is_language())
+            .or_else(|| source.translation.as_ref().map(|t| t.pair.from))
+            .unwrap_or(LangId::AUTO);
+        let (translations, translation) = self.translate_texts(&texts, LangPair::new(from, to), cancel)?;
+        // Auto-detection can swap a smart pair. Never label that result
+        // with a language the translator did not actually use.
+        if translation.pair.to != to {
+            return Err(Error::SameLanguage);
+        }
+        let blocks = source
+            .blocks
+            .iter()
+            .zip(translations)
+            .map(|(b, translation)| TranslatedBlock {
+                source: b.source.clone(),
+                translation,
+                bounds: b.bounds,
+                angle: b.angle,
+                lines: Vec::new(),
+            })
+            .collect();
+        Ok(crate::OcrOutcome { ocr: source.ocr.clone(), translation: Some(translation), blocks })
+    }
+}
+
 /// The blocks a provider translated itself (Lens): every block with a
 /// translation and a place.
 pub fn provider_blocks(ocr: &OcrResult) -> Vec<TranslatedBlock> {

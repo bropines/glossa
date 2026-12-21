@@ -1513,6 +1513,8 @@ pub struct OcrConfig {
     pub save_image_dir: Option<PathBuf>,
     /// How often a watched region is checked for changes.
     pub watch_interval_ms: u64,
+    #[serde(default)]
+    pub mark_translated_regions: bool,
     /// What plain "text recognition" does once a region is selected. The
     /// dedicated actions (to the clipboard, translate, in place) ignore it.
     pub after_select: OcrAfterSelect,
@@ -1540,6 +1542,7 @@ impl Default for OcrConfig {
             preserve_line_breaks: true,
             save_image_dir: None,
             watch_interval_ms: 800,
+            mark_translated_regions: false,
             after_select: OcrAfterSelect::default(),
             translate_with: OcrTranslateWith::default(),
             copy_joined_lines: false,

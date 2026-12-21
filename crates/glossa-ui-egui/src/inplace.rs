@@ -8,9 +8,9 @@
 //! at the original angle, sized to fit. Lens hands over the translation
 //! line by line (each line where a source line was, never wrapped, scaled
 //! down to fit, as Chromium does); a translator's paragraph is reflowed into
-//! its paragraph's box instead. A strip under the image (above it at the
-//! bottom of the screen) toggles the original and copies the translation;
-//! Escape or a click anywhere else closes it.
+//! its paragraph's box instead. Drag across the painted text to select it.
+//! A strip under the image switches the target language, toggles the
+//! original and copies text. Escape or a click outside closes the window.
 //!
 //! Over a whole monitor (Translate the whole screen) the window covers the
 //! monitor exactly and the strip floats over the picture, at the bottom in
@@ -19,26 +19,38 @@
 use std::sync::Arc;
 
 use egui::{pos2, vec2, Color32, FontId, Pos2, Rect, Sense, Vec2};
-use glossa_core::ocr::Rect as GRect;
+use glossa_core::{ocr::Rect as GRect, LangId};
 use glossa_engine::OcrOutcome;
 
 use crate::app::GlossaApp;
 
+mod selection;
+mod translate;
+
 const TITLE: &str = "Glossa in-place translation";
+pub fn viewport_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(TITLE)
+}
+
 /// The strip with the buttons, in points.
 const BAR: f32 = 34.0;
 /// The window is at least this wide so the strip fits; a narrower region
 /// leaves the rest of the window transparent.
-const MIN_WIDTH: f32 = 240.0;
+const MIN_WIDTH: f32 = 352.0;
 
 pub struct InPlace {
     /// The captured region, in its own pixels.
-    image: image::RgbaImage,
+    image: Arc<image::RgbaImage>,
     /// Where it is on the virtual desktop, in pixels.
     region: GRect,
     /// The display scale of the monitor it is on.
     scale: f32,
     outcome: Arc<OcrOutcome>,
+    target: LangId,
+    pending: Option<translate::Pending>,
+    picker_open: bool,
+    external_picker: bool,
+    selection: selection::Selection,
     items: Vec<Item>,
     texture: Option<egui::TextureHandle>,
     show_original: bool,
@@ -86,15 +98,26 @@ pub fn open(app: &mut GlossaApp, image: image::RgbaImage, region: GRect, outcome
     for item in &items {
         app.fonts.ensure(&app.ctx, &item.text);
     }
+    let target = outcome
+        .translation
+        .as_ref()
+        .map(|t| t.pair.to)
+        .filter(|l| l.is_language())
+        .unwrap_or_else(|| crate::ocr::target_language(app));
     app.in_place = Some(InPlace {
-        image,
+        image: Arc::new(image),
         region,
         scale,
         outcome,
+        target,
+        pending: None,
+        picker_open: false,
+        external_picker: false,
+        selection: selection::Selection::default(),
         items,
         texture: None,
         show_original: false,
-        mark_blocks: false,
+        mark_blocks: app.cfg.ocr.mark_translated_regions,
         focused: false,
         bar_on_top,
         full_screen,
@@ -145,6 +168,7 @@ fn item(image: &image::RgbaImage, r: GRect, angle: f32, text: &str, wrap: bool) 
 
 pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     let Some(mut st) = app.in_place.take() else { return };
+    translate::poll(app, &mut st);
     let s = st.scale;
     let (w, h) = (st.region.width / s, st.region.height / s);
     let x = st.region.x / s;
@@ -160,13 +184,19 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
         // Where a translucent window needs a translucent main window, ask
         // only when there is one: the picture covers the window anyway.
         .with_transparent(!glossa_platform::shell::SHELL.transparency_needs_alpha_root || app.transparent_root())
-        .with_window_level(egui::WindowLevel::AlwaysOnTop)
+        // On X11 Mutter can stack a focused topmost overlay above its own
+        // language window. Temporarily yield that level for a short region.
+        .with_window_level(if st.external_picker && app.session.display == glossa_platform::DisplayServer::X11 {
+            egui::WindowLevel::Normal
+        } else {
+            egui::WindowLevel::AlwaysOnTop
+        })
         .with_position(pos2(x, y))
         .with_inner_size(inner)
         .with_active(true);
     let mut keep = true;
     let wanted = pos2(x, y);
-    ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(TITLE), builder, |ui, _| {
+    ctx.show_viewport_immediate(viewport_id(), builder, |ui, _| {
         keep = body(app, ui, &mut st, vec2(w, h), wanted, inner);
     });
     if st.full_screen && !st.lifted {
@@ -193,28 +223,38 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(inner));
         ctx.request_repaint();
     }
-    let (escape, close, focused, space, copy) = ui.input(|i| {
+    // The viewport can be recreated with its pass counter reset. Only
+    // this capture's picker should intercept shortcuts and pointer input.
+    let menu = st.picker_open;
+    let (escape, close, focused, space, copy, copy_range, select_all) = ui.input(|i| {
         (
             i.key_pressed(egui::Key::Escape),
             i.viewport().close_requested(),
             i.viewport().focused,
             i.key_pressed(egui::Key::Space),
             i.key_pressed(egui::Key::C) && !i.modifiers.any(),
+            i.events.contains(&egui::Event::Copy) || (i.modifiers.command && i.key_pressed(egui::Key::C)),
+            i.modifiers.command && i.key_pressed(egui::Key::A),
         )
     });
-    if escape || close {
+    if (escape && !menu) || close {
         return false;
     }
     match focused {
         Some(true) => st.focused = true,
-        Some(false) if st.focused => return false, // clicked elsewhere
+        Some(false) if st.focused && !menu => return false, // clicked elsewhere
         _ => {}
     }
-    if space {
+    if space && !menu {
         st.show_original = !st.show_original;
     }
-    if copy {
-        copy_translation(app, st);
+    if !menu {
+        if select_all && !st.show_original {
+            st.selection.all(&st.items);
+        }
+        if copy || copy_range {
+            copy_translation(app, st, copy_range);
+        }
     }
     let texture = st
         .texture
@@ -231,7 +271,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
         let top = if st.bar_on_top { full.min.y + BAR } else { full.min.y };
         let picture = Rect::from_min_size(pos2(full.min.x, top) + shift, size);
         let bar = if st.full_screen {
-            let width = (full.width() - 32.0).min(620.0);
+            let width = (full.width() - 32.0).min(790.0);
             Rect::from_center_size(pos2(full.center().x, full.max.y - 32.0 - BAR / 2.0), vec2(width, BAR))
         } else {
             let bar_y = if st.bar_on_top { full.min.y } else { picture.max.y };
@@ -239,15 +279,19 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
         };
         let p = ui.painter().clone();
         p.image(texture.id(), picture, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        let held = ui.allocate_rect(picture, Sense::click());
-        // Holding the mouse on the picture shows the original, as the
-        // userscript's long press does.
-        let peek = held.is_pointer_button_down_on();
-        if !st.show_original && !peek {
+        let held = ui.allocate_rect(picture, Sense::click_and_drag());
+        if !st.show_original {
             let k = picture.width() / st.image.width().max(1) as f32;
-            for item in &mut st.items {
-                paint_item(&p, picture.min, k, item);
-                if st.mark_blocks {
+            let text: Vec<_> = st.items.iter_mut().map(|item| layout_item(&p, picture.min, k, item)).collect();
+            let peek = !menu && st.selection.interact(ui, &held, &text, bar);
+            if !peek {
+                for (i, (item, layout)) in st.items.iter().zip(text).enumerate() {
+                    let Some(mut layout) = layout else { continue };
+                    st.selection.highlight(ui, i, &mut layout.galley);
+                    paint_item(&p, picture.min, k, item, layout);
+                    if !st.mark_blocks {
+                        continue;
+                    }
                     let centre = picture.min + item.centre * k;
                     let half = item.size * (k * 0.5);
                     let corners = [vec2(-half.x, -half.y), vec2(half.x, -half.y), half, vec2(-half.x, half.y)];
@@ -278,7 +322,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
             use crate::icons::{command_button, Icon};
             // Names while the strip has room for them; icons with tooltips
             // over a narrow region.
-            let named = bar.width() >= 590.0;
+            let named = bar.width() >= 740.0;
             if ui.button("Aa").on_hover_text(app.t("reader.open")).clicked() || held.double_clicked() {
                 let source = glossa_engine::ocr::copy_text(&st.outcome.ocr, app.cfg.ocr.copy_joined_lines);
                 crate::reader::open(app, source, translated_text(st));
@@ -293,15 +337,17 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
             if command_button(ui, &look, Icon::Image, &shown(&label), &format!("{label} ({key})"), true).clicked() {
                 st.show_original = !st.show_original;
             }
-            let copy_tr = app.t("history.copy_translation");
-            if command_button(ui, &look, Icon::Copy, &shown(&copy_tr), &format!("{copy_tr} (C)"), true).clicked() {
-                copy_translation(app, st);
+            let selected = !st.show_original && st.selection.active();
+            let copy_tr = if selected { app.t("inplace.copy_selection") } else { app.t("history.copy_translation") };
+            if command_button(ui, &look, Icon::Copy, &shown(&copy_tr), &copy_tr, true).clicked() {
+                copy_translation(app, st, selected);
             }
             let copy_text = app.t("ocr.copy_text");
             if command_button(ui, &look, Icon::Copy, &shown(&copy_text), &copy_text, true).clicked() {
                 let text = glossa_engine::ocr::copy_text(&st.outcome.ocr, app.cfg.ocr.copy_joined_lines);
                 app.copy_text(&text);
             }
+            translate::picker(app, ui, st);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::icons::sized_button(ui, &look, crate::icons::Icon::Close, &app.t("ocr.close"), 18.0, true)
                     .clicked()
@@ -316,14 +362,21 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
                     .unwrap_or_else(|| st.outcome.ocr.provider_id.clone());
                 let name = app.engine.registry().get(&provider).map(|p| p.info().name.clone()).unwrap_or(provider);
                 ui.add(egui::Label::new(egui::RichText::new(name).small().color(look.weak_text())).truncate())
-                    .on_hover_text(app.t("ocr.in_place_keys"));
+                    .on_hover_text(crate::widgets::shortcut_text(&app.t("inplace.keys")));
             });
         });
     });
     keep
 }
 
-fn copy_translation(app: &mut GlossaApp, st: &InPlace) {
+fn copy_translation(app: &mut GlossaApp, st: &InPlace, selection: bool) {
+    if selection && !st.show_original && st.selection.active() {
+        let text = st.selection.text(&st.items);
+        if !text.is_empty() {
+            app.copy_text(&text);
+            return;
+        }
+    }
     app.copy_text(&translated_text(st));
 }
 
@@ -334,19 +387,19 @@ fn translated_text(st: &InPlace) -> String {
         .unwrap_or_else(|| st.outcome.blocks.iter().map(|b| b.translation.as_str()).collect::<Vec<_>>().join("\n"))
 }
 
-/// Paint one item: its box in the background colour, then its text fitted
-/// inside, both turned by its angle. `origin` is the picture's top-left on
-/// screen and `k` points per image pixel.
-fn paint_item(p: &egui::Painter, origin: Pos2, k: f32, item: &mut Item) {
+/// Use the same positions and actual glyph advances for painting and hit testing.
+struct Layout {
+    pos: Pos2,
+    angle: f32,
+    galley: Arc<egui::Galley>,
+}
+
+fn layout_item(p: &egui::Painter, origin: Pos2, k: f32, item: &mut Item) -> Option<Layout> {
     let centre = origin + item.centre * k;
     let size = item.size * k;
     if size.x < 2.0 || size.y < 2.0 || item.text.is_empty() {
-        return;
+        return None;
     }
-    // A line box hugs the letters; grow it a little so their edges are
-    // covered too. A paragraph box already has some air.
-    let pad = if item.wrap { vec2(3.0, 3.0) * k } else { vec2(0.06 * size.y, 0.16 * size.y) };
-    fill_rotated(p, centre, size + pad * 2.0, item.angle, item.background);
     let font = FontId::proportional(*item.font_size.get_or_insert_with(|| fit(p, &item.text, size, item.wrap)));
     let galley = if item.wrap {
         p.layout(item.text.clone(), font, item.text_color, size.x)
@@ -356,7 +409,17 @@ fn paint_item(p: &egui::Painter, origin: Pos2, k: f32, item: &mut Item) {
     // Left-aligned and centred vertically in the box, as Chromium sets it.
     let offset = vec2(-size.x / 2.0, -galley.size().y / 2.0);
     let pos = centre + rotate(offset, item.angle);
-    p.add(egui::epaint::TextShape::new(pos, galley, item.text_color).with_angle(item.angle));
+    Some(Layout { pos, angle: item.angle, galley })
+}
+
+fn paint_item(p: &egui::Painter, origin: Pos2, k: f32, item: &Item, layout: Layout) {
+    let centre = origin + item.centre * k;
+    let size = item.size * k;
+    // A line box hugs the letters; grow it a little so their edges are
+    // covered too. A paragraph box already has some air.
+    let pad = if item.wrap { vec2(3.0, 3.0) * k } else { vec2(0.06 * size.y, 0.16 * size.y) };
+    fill_rotated(p, centre, size + pad * 2.0, item.angle, item.background);
+    p.add(egui::epaint::TextShape::new(layout.pos, layout.galley, item.text_color).with_angle(layout.angle));
 }
 
 fn rotate(v: Vec2, angle: f32) -> Vec2 {
@@ -490,6 +553,46 @@ fn distance(a: [u8; 3], b: [u8; 3]) -> u32 {
 
 fn luminance(c: [u8; 3]) -> f32 {
     (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.0
+}
+
+/// A deterministic bilingual departure board for the screenshot runner.
+/// It exercises the real overlay without a capture, OCR or network request.
+pub(crate) fn sample(app: &mut GlossaApp) {
+    use glossa_engine::ocr::TranslatedBlock;
+
+    let rows = [
+        ("Station information", "Информация для пассажиров", 29.0, 42.0),
+        ("The next train leaves at 10:45.", "Следующий поезд отправляется в 10:45.", 106.0, 32.0),
+        ("Please go to platform seven.", "Пройдите на седьмую платформу.", 159.0, 32.0),
+        ("Keep your ticket until the end of the journey.", "Сохраняйте билет до конца поездки.", 212.0, 32.0),
+    ];
+    let blocks: Vec<_> = rows
+        .iter()
+        .map(|&(source, translation, y, h)| TranslatedBlock {
+            source: source.into(),
+            translation: translation.into(),
+            bounds: GRect::new(40.0, y, 780.0, h),
+            ..Default::default()
+        })
+        .collect();
+    let source = rows.iter().map(|r| r.0).collect::<Vec<_>>().join("\n");
+    let ocr = glossa_core::OcrResult {
+        text: source,
+        detected_lang: Some(LangId::ENGLISH),
+        provider_id: "Glossa".into(),
+        ..Default::default()
+    };
+    let outcome = OcrOutcome { ocr, translation: None, blocks };
+    let paper = app.look.edit_back().to_opaque();
+    let accent = app.look.accent().to_opaque();
+    let image = image::RgbaImage::from_fn(860, 278, |x, y| {
+        let c = if x < 8 || y < 88 { accent } else { paper };
+        image::Rgba(c.to_array())
+    });
+    open(app, image, GRect::new(72.0, 80.0, 860.0, 278.0), Arc::new(outcome), false);
+    if let Some(st) = app.in_place.as_mut() {
+        st.target = LangId::RUSSIAN;
+    }
 }
 
 #[cfg(test)]

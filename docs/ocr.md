@@ -46,7 +46,7 @@ and in *Options → Hotkeys*, where any of them can be given a hotkey.
 |---|---|---|
 | Text recognition | Ctrl+Shift+O | select a region; then what *After selecting a region* says (below) |
 | Recognise and translate | Ctrl+Alt+O (Windows: Win+Alt+O) | select a region; the result window opens with its text and translation |
-| Translate the whole screen in place | Ctrl+Alt+S (Windows: Win+Alt+S) | no selection: everything on the monitor under the pointer is recognised and translated where it is, over a still of the screen; Space shows the original, C copies the translation, Escape or a click closes it |
+| Translate the whole screen in place | Ctrl+Alt+S (Windows: Win+Alt+S) | no selection: everything on the monitor under the pointer is recognised and translated where it is, over a still of the screen; Space shows the original, C copies the translation, Escape closes it |
 | **Copy text from the screen** | **Ctrl+Alt+C** (Windows: Win+Alt+C) | select a region; its text goes to the clipboard, nothing opens |
 | **Translate the screen in place** | none | select a region; the translation is painted over it |
 | Watch a region | none | select a region; whenever it changes, its translation pops up (subtitles); the hotkey again stops |
@@ -165,16 +165,22 @@ original letters, at the original angle, sized to fit.
   keeps the paragraphs apart (otherwise one request per paragraph). Each
   paragraph is reflowed into its box.
 
-The strip under the picture (above it at the bottom of the screen) has
-*Original* to switch between the original and the translation, *Copy
-translation* and *Copy text*.
+For a region or the whole screen, choose a target language on the toolbar
+to translate the recognised blocks again. Only text goes to the active
+translator. Glossa keeps the picture and the previous translation until
+the new result arrives. The change applies to this capture.
 
 | key or mouse | does |
 |---|---|
-| Space | toggle the original |
-| hold the mouse button on the picture | show the original while held |
-| C | copy the translation |
-| Esc, or a click anywhere else | close the window |
+| Click translated text | Select the whole line or paragraph |
+| Drag over translated text | Select part of a line or several blocks |
+| Shift+click | Extend the selection |
+| Ctrl+A / Ctrl+C (Cmd on macOS) | Select all / copy the selection, or the translation if nothing is selected |
+| C | Copy the entire translation |
+| Space | Toggle the original |
+| Hold the mouse button on empty space | Show the original while held |
+| **Aa** | Open a local, editable copy of the text |
+| Esc | Close the window |
 
 From the command line, `glossa-cli --json ocr picture.png --in-place -t ru`
 prints each block with its box, and the control API takes

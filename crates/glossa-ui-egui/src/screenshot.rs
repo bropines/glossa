@@ -63,6 +63,7 @@ pub fn targets() -> Vec<String> {
         "welcome",
         "ocr-result",
         "reader",
+        "inplace",
         "module-editor",
         "module-editor:test",
     ]
@@ -235,6 +236,7 @@ fn open(app: &mut GlossaApp, what: &str) -> bool {
         "welcome" => crate::welcome::open(app),
         "keyboard" => app.keyboard_open = true,
         "popup" => crate::popup::open(app, "The quick brown fox jumps over the lazy dog.".into(), Some((400, 300))),
+        "inplace" => crate::inplace::sample(app),
         "reader" => crate::reader::open(app, "Good morning!".into(), "Доброе утро!".into()),
         "ocr-result" => {
             let to = crate::ocr::target_language(app);
@@ -259,6 +261,7 @@ fn viewport(what: &str) -> Option<ViewportId> {
         "keyboard" => viewport(KEYBOARD),
         "about" => viewport(ABOUT),
         "welcome" => viewport(WELCOME),
+        "inplace" => crate::inplace::viewport_id(),
         "reader" => viewport(crate::reader::VIEWPORT),
         "ocr-result" => viewport(crate::ocr_result::VIEWPORT),
         w if w.starts_with("panel:") => {

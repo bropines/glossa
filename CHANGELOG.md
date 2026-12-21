@@ -11,6 +11,8 @@ the notes of its GitHub release.
 
 - Choose shortcut modifiers and keys with the mouse, including the Windows
   key. Shortcut instructions wrap underneath the field.
+- Select and copy text directly on translated regions or the whole screen.
+  Change target language without capturing or recognising the screen again.
 - On Windows, request a one-off restart as administrator or approve a
   per-user sign-in task during all-users setup and enable it in Basics.
 - Open **Aa** from a popup or an in-place translation to select, edit and
@@ -19,6 +21,8 @@ the notes of its GitHub release.
 
 ### Fixed
 
+- Keep the language list visible above full-screen translations on GNOME
+  when there is room to draw it inside the overlay.
 - On Windows, hide dropdown windows before releasing their drawing surfaces
   to avoid a white flash on dismissal.
 - Buttons, closed dropdowns and group headings now follow window transparency.

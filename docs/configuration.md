@@ -520,6 +520,7 @@ described in [ocr.md](ocr.md).
 | `translate_after` | bool | `true` | Translate the recognised text, into the main window's target language. |
 | `preserve_line_breaks` | bool | `true` | Keep the picture's line breaks in the text. |
 | `save_image_dir` | path | absent | Save each captured region in this folder. Absent saves nothing. |
+| `mark_translated_regions` | bool | `false` | Outline translated blocks when opening an in-place result. Change the default in Text recognition or toggle the outlines on the current picture. |
 | `watch_interval_ms` | integer | `800` | How often a watched region is checked for changes, 200–60 000 ms. |
 | `after_select` | `"show"`, `"copy"`, `"in_place"`, `"ask"` | `"show"` | What *Text recognition* (and Enter on the selection toolbar) does once a region is selected: show the result window, copy the text to the clipboard, paint the translation over the region, or show a toolbar to choose. The dedicated actions (to the clipboard, translate, in place) ignore it. |
 | `translate_with` | `"ocr_engine"`, `"translator"` | `"ocr_engine"` | Who translates recognised text: the OCR engine itself in the same request when it can (Google Lens, recorded in history as "Google Lens"), or always the current translator. |

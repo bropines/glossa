@@ -145,6 +145,10 @@ pub fn is_open(ctx: &Context, id: Id) -> bool {
     state(ctx, id).is_some()
 }
 
+pub fn separate_window(ctx: &Context, id: Id) -> bool {
+    state(ctx, id).is_some_and(|s| s.in_window == Some(false))
+}
+
 /// Whether the dropdown `id` is open with the pointer over it.
 pub fn is_hovered(ctx: &Context, id: Id) -> bool {
     state(ctx, id).is_some_and(|s| s.hovered)
@@ -292,7 +296,11 @@ pub fn show<R>(
             None => vec2(min_width, max_height),
         };
         let (inside, above) = in_window(room, anchor, wanted, max_height < MENU_MAX_HEIGHT);
-        st.in_window = Some(!can_window || (glossa_platform::shell::SHELL.slow_child_windows && inside));
+        // Mutter can stack a separate list behind the always-on-top
+        // translation. Keep it on the picture whenever it has enough room.
+        let prefer_inside =
+            glossa_platform::shell::SHELL.slow_child_windows || ctx.viewport_id() == crate::inplace::viewport_id();
+        st.in_window = Some(!can_window || (prefer_inside && inside));
         st.above = above;
         st.opened = Some(std::time::Instant::now());
     }

@@ -738,6 +738,8 @@ pub static STRINGS: &[(&str, &str, Option<&str>)] = &[
     ("panel.bad_image", "The picture could not be shown.", None),
     ("options.restart_needed", "Some changes take effect after a restart.", None),
     ("options.admin_at_login", "Start as administrator at sign-in", None),
+    ("inplace.copy_selection", "Copy selection", None),
+    ("inplace.keys", "Click a block or drag to select text. Ctrl+C copies the selection, Ctrl+A selects all. Space shows the original, C copies the whole translation, Esc closes the window.", None),
     ("options.admin", "Apply and restart as administrator", None),
     ("options.admin_hint", "For elevated apps only. All enabled modules will also run as administrator.", None),
     ("reader.open", "Select and style text", None),

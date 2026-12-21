@@ -2928,6 +2928,33 @@ mod tests {
             .unwrap();
             let out = e.translate_blocks(&texts, pair).unwrap();
             assert_eq!(out, ["OPEN THE SETTINGS", "PRESS ENTER"], "{id}");
+            // Switching languages in the overlay must translate the OCR
+            // source, not a previous translator's words or its line breaks.
+            let source = OcrOutcome {
+                ocr: OcrResult { detected_lang: Some(pair.from), ..Default::default() },
+                translation: None,
+                blocks: texts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| ocr::TranslatedBlock {
+                        source: s.clone(),
+                        translation: "old translation".into(),
+                        bounds: glossa_core::ocr::Rect::new(1.0, i as f32 * 25.0, 100.0, 20.0),
+                        angle: 0.1,
+                        lines: vec![ocr::TranslatedLine::default()],
+                    })
+                    .collect(),
+            };
+            let result = e.retranslate_in_place(&source, pair.to, &CancelToken::new()).unwrap();
+            assert_eq!(result.blocks.len(), 2);
+            for (i, b) in result.blocks.iter().enumerate() {
+                assert_eq!(b.translation, out[i]);
+                assert_eq!(b.source, texts[i]);
+                assert_eq!(b.bounds, source.blocks[i].bounds);
+                assert_eq!(b.angle, source.blocks[i].angle);
+                assert!(b.lines.is_empty());
+            }
+            assert_eq!(source.blocks[0].translation, "old translation");
         }
         std::fs::remove_dir_all(&dir).ok();
     }
