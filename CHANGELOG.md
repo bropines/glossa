@@ -7,6 +7,12 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Fixed
+
+- On KDE X11, ignore stale clipboard text that Klipper puts back into
+  PRIMARY when a selection is cleared. Explicit clipboard actions and
+  `advanced.clipboard_as_selection` remain available.
+
 ## [0.1.4] - 2026-12-21
 
 ### Added

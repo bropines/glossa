@@ -11,7 +11,7 @@
 //!   timeout passes, read the text, restore the clipboard. In a terminal
 //!   (`[advanced] terminals`), where Ctrl+C interrupts the running command,
 //!   the terminal's own copy action applies instead: none by default.
-//! - **X11**: the PRIMARY selection, which is exactly "what is highlighted";
+//! - **X11**: PRIMARY, excluding clipboard data restored by KDE Klipper;
 //!   no keystroke at all, so a terminal never receives a Ctrl+C.
 //! - **Wayland**: PRIMARY where the compositor offers data-control (KDE,
 //!   wlroots, Hyprland; GNOME bridges it for XWayland), otherwise Ctrl+C
@@ -31,6 +31,8 @@ use std::time::{Duration, Instant};
 use glossa_core::config::{is_terminal, Advanced, CopyAction, ExceptionRule};
 
 use crate::Result;
+#[cfg(target_os = "linux")]
+mod klipper;
 #[cfg(any(windows, target_os = "macos"))]
 use crate::{clipboard::Clipboard, input};
 
@@ -181,7 +183,17 @@ fn unix_capture(opts: &CaptureOptions) -> Result<Option<String>> {
 
     let session = Session::detect();
     match session.display {
-        DisplayServer::X11 => Ok(Clipboard::new()?.get_primary()),
+        DisplayServer::X11 => {
+            let mut cb = Clipboard::new()?;
+            #[cfg(target_os = "linux")]
+            {
+                Ok(klipper::read(opts.clipboard_as_selection, || cb.get_primary()))
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                Ok(cb.get_primary())
+            }
+        }
         DisplayServer::Wayland { .. } => {
             let mut cb = Clipboard::new()?;
             if let Some(text) = cb.get_primary() {
