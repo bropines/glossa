@@ -303,7 +303,10 @@ end;
   Never retain credentials or execute a user-supplied path or command line. }
 procedure ConfigureLoginTask(Enable: Boolean);
 var
-  Scheduler, Folder, Definition, Trigger, LaunchAction, Network: Variant;
+  Scheduler, Folder, Network: Variant;
+  Cmd: String;
+  Code, I: Integer;
+  Output: TExecOutput;
   Account, TaskName, FileName, Existing: String;
 begin
   if not IsAdminInstallMode then exit;
@@ -319,6 +322,7 @@ begin
   Network := CreateOleObject('WScript.Network');
   Account := Network.UserDomain + '\' + Network.UserName;
   TaskName := 'Glossa sign-in - ' + Network.UserDomain + '-' + Network.UserName;
+  Log('Opening Task Scheduler for ' + Account);
   Scheduler := CreateOleObject('Schedule.Service');
   Scheduler.Connect();
   Folder := Scheduler.GetFolder('\');
@@ -332,22 +336,27 @@ begin
     end;
     exit;
   end;
-  Definition := Scheduler.NewTask(0);
-  Definition.RegistrationInfo.Description := 'Glossa translator at sign-in. Controlled by Glossa > Options > Basics.';
-  Definition.Principal.UserId := Account;
-  Definition.Principal.LogonType := 3; { TASK_LOGON_INTERACTIVE_TOKEN }
-  Definition.Principal.RunLevel := 1; { TASK_RUNLEVEL_HIGHEST }
-  Definition.Settings.AllowDemandStart := False;
-  Definition.Settings.DisallowStartIfOnBatteries := False;
-  Definition.Settings.StopIfGoingOnBatteries := False;
-  Definition.Settings.ExecutionTimeLimit := 'PT0S';
-  Trigger := Definition.Triggers.Create(9); { TASK_TRIGGER_LOGON }
-  Trigger.UserId := Account;
-  LaunchAction := Definition.Actions.Create(0);
-  LaunchAction.Path := FileName;
-  LaunchAction.WorkingDirectory := ExpandConstant('{app}');
-  LaunchAction.Arguments := '--scheduled-login';
-  Folder.RegisterTaskDefinition(TaskName, Definition, 6, Account, '', 3);
+  { Use the Windows ScheduledTasks cmdlets. The script and action are
+    fixed by Setup. Only the installed executable can be started. }
+  Cmd := '$ErrorActionPreference = ''Stop''; ' +
+    '$name = ' + PsQuote(TaskName) + '; ' +
+    '$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name; ' +
+    '$action = New-ScheduledTaskAction -Execute ' + PsQuote(FileName) +
+    ' -WorkingDirectory ' + PsQuote(ExpandConstant('{app}')) + ' -Argument ''--scheduled-login''; ' +
+    '$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user; ' +
+    '$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest; ' +
+    '$settings = New-ScheduledTaskSettingsSet -DisallowDemandStart -AllowStartIfOnBatteries ' +
+    '-DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero); ' +
+    '$task = Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger ' +
+    '-Principal $principal -Settings $settings -Description ''Glossa translator at sign-in. Controlled by Glossa Options.'' -Force; ' +
+    'if (!$task -or $task.State -eq ''Disabled'') { exit 1 }; Write-Output $task.TaskName';
+  Log('Registering ' + TaskName);
+  if not ExecAndCaptureOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -Command "' + Cmd + '"', ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code, Output) then
+    RaiseException('Could not start Windows ScheduledTasks: ' + SysErrorMessage(Code));
+  for I := 0 to GetArrayLength(Output.StdOut) - 1 do Log(Output.StdOut[I]);
+  for I := 0 to GetArrayLength(Output.StdErr) - 1 do Log(Output.StdErr[I]);
+  if Code <> 0 then RaiseException('Windows could not register Glossa at sign-in. See the installation log.');
   if not RegWriteStringValue(HKCU, 'Software\Glossa', 'LoginTaskExe', FileName) then
     RaiseException('Could not record approval for Glossa sign-in.');
 end;
