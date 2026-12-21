@@ -98,11 +98,11 @@ EOF
         case $t in *"${GLOSSA_SMOKE_ONLY:-}"*) ;; *) continue ;; esac
         file="$out/$slug/${t//:/-}.png"
         start=$(date +%s)
-        local -a flags=()
+        local -a flags=(--home "$home")
         if [[ $t == popup && ${XDG_SESSION_TYPE:-} == wayland ]]; then
             flags+=(--hidden)
         fi
-        "$bin" --home "$home" "${flags[@]}" --screenshot "$t" "$file" 2> "$home/err.txt"
+        "$bin" "${flags[@]}" --screenshot "$t" "$file" 2> "$home/err.txt"
         code=$?
         echo run >> "$scratch/runs"
         printf '%-14s %-24s %4ss  %s\n' "$slug" "$t" "$(( $(date +%s) - start ))" "$(describe $code)"
