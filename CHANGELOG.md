@@ -11,8 +11,8 @@ the notes of its GitHub release.
 
 - Choose shortcut modifiers and keys with the mouse, including the Windows
   key. Shortcut instructions wrap underneath the field.
-- On Windows, request a one-off restart as administrator or remember the
-  UAC request at sign-in. Declining the prompt keeps normal permissions.
+- On Windows, request a one-off restart as administrator or approve a
+  per-user sign-in task during all-users setup and enable it in Basics.
 - Open **Aa** from a popup or an in-place translation to select, edit and
   copy the result, compare the original and change text size and colours.
   In-place translation can also outline the translated areas.

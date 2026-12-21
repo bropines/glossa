@@ -108,7 +108,7 @@ pub struct General {
     /// system.
     pub ui_language: String,
     pub start_with_system: bool,
-    /// Ask for UAC approval at Windows login. Never used for manual foreground launches.
+    /// Use the approved Windows sign-in task. Never used for manual foreground launches.
     #[serde(default)]
     pub admin_at_login: bool,
 

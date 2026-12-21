@@ -61,6 +61,7 @@ use glossa_engine::Engine;
 pub struct Launch {
     /// Start in the tray even if the settings say otherwise.
     pub hidden: bool,
+    pub scheduled_login: bool,
     /// Development aid: render the given window, save a screenshot, exit.
     pub screenshot: Option<(String, std::path::PathBuf)>,
     pub home: Option<std::path::PathBuf>,
@@ -74,6 +75,7 @@ pub struct Launch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Flag {
     Hidden,
+    ScheduledLogin,
     Home,
     Popup,
     Screenshot,
@@ -98,6 +100,12 @@ const FLAGS: &[FlagDoc] = &[
         names: &["--hidden", "--tray"],
         value: "",
         help: "Start in the tray, whatever the settings say (autostart uses this).",
+    },
+    FlagDoc {
+        flag: Flag::ScheduledLogin,
+        names: &["--scheduled-login"],
+        value: "",
+        help: "Windows sign-in task. Start only when administrator startup is enabled.",
     },
     FlagDoc {
         flag: Flag::Home,
@@ -209,6 +217,10 @@ fn parse_with(args: impl IntoIterator<Item = String>, skipped: &mut Option<Vec<S
             || inline.clone().or_else(|| it.next()).ok_or_else(|| format!("{name} needs a value ({})", doc.value));
         match doc.flag {
             Flag::Hidden => l.hidden = true,
+            Flag::ScheduledLogin => {
+                l.scheduled_login = true;
+                l.hidden = true;
+            }
             Flag::Home => l.home = Some(value()?.into()),
             Flag::Popup => l.popup_text = Some(value()?),
             Flag::Screenshot => {
@@ -339,6 +351,22 @@ fn main_viewport(cfg: &glossa_core::Config) -> egui::ViewportBuilder {
     viewport
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum LoginRoute {
+    Start,
+    Fallback,
+    Skip,
+}
+
+fn login_route(task: bool, opted_in: bool, ordinary_token: bool) -> LoginRoute {
+    match (task, opted_in, ordinary_token) {
+        (true, true, false) => LoginRoute::Start,
+        (true, _, _) => LoginRoute::Skip,
+        (false, true, true) => LoginRoute::Fallback,
+        _ => LoginRoute::Start,
+    }
+}
+
 fn main() -> eframe::Result<()> {
     let launch = parse_args();
     if launch.screenshot.is_some() {
@@ -351,17 +379,33 @@ fn main() -> eframe::Result<()> {
         ),
         None => Paths::discover(),
     };
-    // Only the standard login command may request UAC. The elevated copy
-    // sees its own token and skips this step. On refusal continue normally.
-    if launch.hidden
-        && std::env::args().skip(1).eq(["--hidden"])
-        && std::env::var_os("GLOSSA_HOME").is_none()
-        && glossa_platform::shell::can_elevate()
-        && glossa_platform::autostart::is_autostart_enabled()
-        && glossa_core::Config::load(&paths.config_file())
-            .is_ok_and(|cfg| cfg.general.start_with_system && cfg.general.admin_at_login)
-        && glossa_platform::shell::restart_elevated(true).is_ok()
-    {
+    // The installed task and the ordinary Run entry share the same opt-in.
+    // Task Manager can disable both. No module is loaded before this check.
+    let login = launch.scheduled_login || (launch.hidden && std::env::args().skip(1).eq(["--hidden"]));
+    if login && glossa_platform::shell::supports_admin_login() {
+        let eligible = !paths.portable
+            && std::env::var_os("GLOSSA_HOME").is_none()
+            && glossa_platform::autostart::is_autostart_enabled()
+            && glossa_core::Config::load(&paths.config_file())
+                .is_ok_and(|cfg| cfg.general.start_with_system && cfg.general.admin_at_login);
+        match login_route(launch.scheduled_login, eligible, glossa_platform::shell::can_elevate()) {
+            LoginRoute::Skip => return Ok(()),
+            LoginRoute::Fallback => {
+                // A lower-integrity process may only synchronise with the
+                // elevated mutex, whereas acquiring it requests full access.
+                for _ in 0..50 {
+                    if glossa_platform::instance::is_running(&paths) {
+                        return Ok(());
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if glossa_platform::instance::is_running(&paths) {
+                    return Ok(());
+                }
+            }
+            LoginRoute::Start => {}
+        }
+    } else if launch.scheduled_login {
         return Ok(());
     }
     init_logging(&paths);
@@ -398,6 +442,8 @@ fn main() -> eframe::Result<()> {
         use glossa_platform::instance::{self, Instance, Message};
         match instance::acquire(&paths) {
             Instance::Primary(guard) => instance = Some(guard),
+            // The fallback must not reveal the tray window or send an action.
+            Instance::Secondary if login => return Ok(()),
             Instance::Secondary => {
                 let message = match &launch.popup_text {
                     Some(text) => Message { action: Action::ShowPopup, text: Some(text.clone()) },
@@ -602,7 +648,7 @@ fn main() -> eframe::Result<()> {
         drop(instance.take());
         drop(dbus.take());
         if elevate {
-            match glossa_platform::shell::restart_elevated(false) {
+            match glossa_platform::shell::restart_elevated() {
                 Ok(()) => return Ok(()),
                 Err(e) => tracing::warn!("elevation cancelled or failed, restarting normally: {e}"),
             }
@@ -1217,6 +1263,17 @@ mod tests {
         for (i, doc) in FLAGS.iter().enumerate() {
             assert!(FLAGS[..i].iter().all(|other| other.flag != doc.flag), "{:?} is listed twice", doc.flag);
         }
+    }
+
+    #[test]
+    fn only_a_consented_elevated_login_can_take_the_scheduled_path() {
+        use super::{login_route, LoginRoute::*};
+        assert_eq!(login_route(true, true, false), Start);
+        assert_eq!(login_route(true, true, true), Skip);
+        assert_eq!(login_route(true, false, false), Skip);
+        assert_eq!(login_route(false, false, true), Start);
+        assert_eq!(login_route(false, true, true), Fallback);
+        assert!(matches!(args(&["--scheduled-login"]), Ok(Invocation::Run(l)) if l.scheduled_login && l.hidden));
     }
 
     #[test]

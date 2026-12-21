@@ -155,12 +155,15 @@ en.StartupGroup=Startup:
 ru.StartupGroup=Автозапуск:
 en.AutostartTask=Start Glossa when I sign in to Windows
 ru.AutostartTask=Запускать Glossa при входе в Windows
+en.LoginTask=Allow administrator startup for this account (enable in Options after installation)
+ru.LoginTask=Разрешить запуск от администратора для этой учётной записи (включается в настройках Glossa)
 en.DeleteUserData=Also delete your Glossa settings, history and installed modules?%n%n%1%n%nChoose No to keep them for a later installation.
 ru.DeleteUserData=Удалить также настройки, историю и установленные модули Glossa?%n%n%1%n%nВыберите «Нет», чтобы сохранить их для следующей установки.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "autostart"; Description: "{cm:AutostartTask}"; GroupDescription: "{cm:StartupGroup}"; Flags: unchecked
+Name: "adminlogin"; Description: "{cm:LoginTask}"; GroupDescription: "{cm:StartupGroup}"; Flags: unchecked; Check: IsAdminInstallMode
 
 [InstallDelete]
 ; Examples and the SDK are replaced as a whole, so files dropped from a
@@ -296,6 +299,59 @@ begin
   end;
 end;
 
+{ Only the all-users installation can authorise an interactive sign-in task.
+  Never retain credentials or execute a user-supplied path or command line. }
+procedure ConfigureLoginTask(Enable: Boolean);
+var
+  Scheduler, Folder, Definition, Trigger, LaunchAction, Network: Variant;
+  Account, TaskName, FileName, Existing: String;
+begin
+  if not IsAdminInstallMode then exit;
+  FileName := ExeIn(ExpandConstant('{app}'));
+  if CompareText(FileName, ExpandConstant('{commonpf64}\Glossa\glossa.exe')) <> 0 then
+  begin
+    if Enable then RaiseException('Administrator startup requires Program Files\Glossa.');
+    exit;
+  end;
+  if not Enable then
+    if not RegQueryStringValue(HKCU, 'Software\Glossa', 'LoginTaskExe', Existing) or
+       (CompareText(Existing, FileName) <> 0) then exit;
+  Network := CreateOleObject('WScript.Network');
+  Account := Network.UserDomain + '\' + Network.UserName;
+  TaskName := 'Glossa sign-in - ' + Network.UserDomain + '-' + Network.UserName;
+  Scheduler := CreateOleObject('Schedule.Service');
+  Scheduler.Connect();
+  Folder := Scheduler.GetFolder('\');
+  if not Enable then
+  begin
+    RegDeleteValue(HKCU, 'Software\Glossa', 'LoginTaskExe');
+    try
+      Folder.DeleteTask(TaskName, 0);
+    except
+      Log('Could not remove the Glossa login task: ' + GetExceptionMessage);
+    end;
+    exit;
+  end;
+  Definition := Scheduler.NewTask(0);
+  Definition.RegistrationInfo.Description := 'Glossa translator at sign-in. Controlled by Glossa > Options > Basics.';
+  Definition.Principal.UserId := Account;
+  Definition.Principal.LogonType := 3; { TASK_LOGON_INTERACTIVE_TOKEN }
+  Definition.Principal.RunLevel := 1; { TASK_RUNLEVEL_HIGHEST }
+  Definition.Settings.AllowDemandStart := False;
+  Definition.Settings.DisallowStartIfOnBatteries := False;
+  Definition.Settings.StopIfGoingOnBatteries := False;
+  Definition.Settings.ExecutionTimeLimit := 'PT0S';
+  Trigger := Definition.Triggers.Create(9); { TASK_TRIGGER_LOGON }
+  Trigger.UserId := Account;
+  LaunchAction := Definition.Actions.Create(0);
+  LaunchAction.Path := FileName;
+  LaunchAction.WorkingDirectory := ExpandConstant('{app}');
+  LaunchAction.Arguments := '--scheduled-login';
+  Folder.RegisterTaskDefinition(TaskName, Definition, 6, Account, '', 3);
+  if not RegWriteStringValue(HKCU, 'Software\Glossa', 'LoginTaskExe', FileName) then
+    RaiseException('Could not record approval for Glossa sign-in.');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   WasOn, Want: Boolean;
@@ -318,6 +374,10 @@ begin
   end
   else if WasOn then
     RegDeleteValue(HKCU, RunKey, RunValue);
+  if WizardIsTaskSelected('adminlogin') then
+    ConfigureLoginTask(True)
+  else if not WizardSilent then
+    ConfigureLoginTask(False);
 end;
 
 function RestartAfterSilentUpgrade(): Boolean;
@@ -338,6 +398,7 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
+    ConfigureLoginTask(False);
     if AutostartPointsTo(ExpandConstant('{app}')) then
     begin
       RegDeleteValue(HKCU, RunKey, RunValue);

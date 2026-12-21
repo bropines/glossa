@@ -229,6 +229,18 @@ mod imp;
 /// This system's answers.
 pub const SHELL: Shell = imp::SHELL;
 
+/// Only an all-users installer can provision the Windows sign-in task.
+pub fn supports_admin_login() -> bool {
+    #[cfg(windows)]
+    {
+        imp::supports_admin_login()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Whether the current Windows process can request an elevated restart.
 pub fn can_elevate() -> bool {
     #[cfg(windows)]
@@ -242,14 +254,13 @@ pub fn can_elevate() -> bool {
 }
 
 /// Ask Windows to relaunch this executable through the user's UAC prompt.
-pub fn restart_elevated(hidden: bool) -> std::io::Result<()> {
+pub fn restart_elevated() -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        imp::restart_elevated(hidden)
+        imp::restart_elevated()
     }
     #[cfg(not(windows))]
     {
-        let _ = hidden;
         Err(std::io::ErrorKind::Unsupported.into())
     }
 }

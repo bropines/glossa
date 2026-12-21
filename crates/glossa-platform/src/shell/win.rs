@@ -40,12 +40,36 @@ pub fn open(target: &str) -> std::io::Result<()> {
         .map(|_| ())
 }
 
+pub fn supports_admin_login() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let mut buffer = [0u16; 512];
+    let mut bytes = std::mem::size_of_val(&buffer) as u32;
+    // SAFETY: the registry receives the size in bytes of this UTF-16 buffer.
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Glossa"),
+            w!("LoginTaskExe"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    };
+    result.is_ok()
+        && std::env::current_exe().is_ok_and(|path| {
+            let end = buffer.iter().position(|&x| x == 0).unwrap_or(buffer.len());
+            path.to_string_lossy().eq_ignore_ascii_case(&String::from_utf16_lossy(&buffer[..end]))
+        })
+}
+
 pub fn can_elevate() -> bool {
     // SAFETY: the shell checks the caller's effective access token.
     unsafe { !windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() }
 }
 
-pub fn restart_elevated(hidden: bool) -> std::io::Result<()> {
+pub fn restart_elevated() -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{w, PCWSTR};
     use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
@@ -53,9 +77,9 @@ pub fn restart_elevated(hidden: bool) -> std::io::Result<()> {
     let path: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: the path remains terminated and live until the call returns.
     // Never replay launch arguments or clipboard text across the UAC boundary.
-    let args = if hidden { w!("--hidden") } else { PCWSTR::null() };
-    let result =
-        unsafe { ShellExecuteW(None, w!("runas"), PCWSTR(path.as_ptr()), args, PCWSTR::null(), SW_SHOWNORMAL) };
+    let result = unsafe {
+        ShellExecuteW(None, w!("runas"), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+    };
     if result.0 as isize > 32 {
         Ok(())
     } else {

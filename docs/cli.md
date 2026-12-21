@@ -1012,6 +1012,7 @@ by tests.
 
 | flag | does |
 |---|---|
+| `--scheduled-login` | Reserved for the Windows installer’s per-user login task. Requires explicit approval and enabled autostart. |
 | `--hidden`, `--tray` | Start in the tray, whatever `[general] startup_action` says. Autostart uses this. |
 | `--home DIR` | The data folder, as `GLOSSA_HOME`. |
 | `--popup TEXT` | Show `TEXT` translated in the popup at start. |

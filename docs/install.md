@@ -142,6 +142,16 @@ It puts Glossa in the Start menu, and on request on the desktop. *Start
 Glossa when I sign in to Windows* is the same switch as *Options → Basics →
 Start with Windows*: either one can turn it on or off later.
 
+An administrator installing into the default all-users folder can also
+authorise **Allow administrator startup for this account**. Setup registers
+a visible Windows Task Scheduler entry for that account's interactive
+sign-in only. It stores no password. Enable **Start with Windows** and
+**Start as administrator at sign-in** in Options → Basics to use it.
+The next sign-in starts Glossa in the tray without a second UAC prompt.
+This includes enabled modules, so only use it with modules you trust.
+Turning off the second switch restores ordinary startup. Rerun Setup
+without the permission or uninstall Glossa to remove the task.
+
 Until the releases are signed, SmartScreen may stop the installer the first
 time: *More info → Run anyway*. (The release workflow signs `glossa.exe`,
 `glossa-cli.exe` and the installer as soon as the repository has a code

@@ -798,7 +798,7 @@ fn basics(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     let d = &mut st.draft;
     group(ui, &look, &app.t("options.basics.general_group"), |ui| {
         ui.checkbox(&mut st.autostart, app.t(glossa_platform::shell::SHELL.autostart_label));
-        if app.session.display == glossa_platform::DisplayServer::Windows {
+        if glossa_platform::shell::supports_admin_login() {
             ui.add_enabled_ui(st.autostart, |ui| {
                 ui.checkbox(&mut d.general.admin_at_login, app.t("options.admin_at_login"))
                     .on_hover_text(app.t("options.admin_hint"));

@@ -737,7 +737,7 @@ pub static STRINGS: &[(&str, &str, Option<&str>)] = &[
     ("module_action.done", "Done.", None),
     ("panel.bad_image", "The picture could not be shown.", None),
     ("options.restart_needed", "Some changes take effect after a restart.", None),
-    ("options.admin_at_login", "Request administrator rights at sign-in (UAC)", None),
+    ("options.admin_at_login", "Start as administrator at sign-in", None),
     ("options.admin", "Apply and restart as administrator", None),
     ("options.admin_hint", "For elevated apps only. All enabled modules will also run as administrator.", None),
     ("reader.open", "Select and style text", None),
