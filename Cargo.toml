@@ -84,7 +84,7 @@ global-hotkey = "0.10"
 tray-icon = "0.26"
 xcap = "0.9"
 rfd = "0.18"
-windows = "0.62"
+windows = "0.101"
 # D-Bus on Linux and the BSDs: Glossa's own service and the desktop portals.
 # The blocking API over zbus's async-io executor (one thread per
 # connection); no tokio.
