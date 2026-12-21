@@ -39,3 +39,26 @@ pub fn open(target: &str) -> std::io::Result<()> {
         .spawn()
         .map(|_| ())
 }
+
+pub fn can_elevate() -> bool {
+    // SAFETY: the shell checks the caller's effective access token.
+    unsafe { !windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() }
+}
+
+pub fn restart_elevated(hidden: bool) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let exe = std::env::current_exe()?;
+    let path: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the path remains terminated and live until the call returns.
+    // Never replay launch arguments or clipboard text across the UAC boundary.
+    let args = if hidden { w!("--hidden") } else { PCWSTR::null() };
+    let result =
+        unsafe { ShellExecuteW(None, w!("runas"), PCWSTR(path.as_ptr()), args, PCWSTR::null(), SW_SHOWNORMAL) };
+    if result.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}

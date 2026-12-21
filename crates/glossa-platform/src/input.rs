@@ -30,6 +30,18 @@ pub fn release_modifiers() -> Result<()> {
     imp::release_modifiers()
 }
 
+/// egui does not expose the Windows logo key in its modifiers.
+pub fn windows_key_down() -> bool {
+    #[cfg(windows)]
+    {
+        imp::windows_key_down()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Send the copy keystroke chosen in the options: Ctrl+C or Ctrl+Insert
 /// (Cmd+C on macOS for both). [`CopyAction::AccessibilityOnly`] sends
 /// nothing and succeeds.
@@ -230,6 +242,11 @@ mod imp {
 
     fn chord(modifier: VIRTUAL_KEY, k: VIRTUAL_KEY) -> [INPUT; 4] {
         [key(modifier, false), key(k, false), key(k, true), key(modifier, true)]
+    }
+
+    pub fn windows_key_down() -> bool {
+        // SAFETY: both virtual keys are valid and only the high bit indicates a held key.
+        [VK_LWIN, VK_RWIN].into_iter().any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } < 0)
     }
 
     pub fn release_modifiers() -> Result<()> {

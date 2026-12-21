@@ -229,6 +229,31 @@ mod imp;
 /// This system's answers.
 pub const SHELL: Shell = imp::SHELL;
 
+/// Whether the current Windows process can request an elevated restart.
+pub fn can_elevate() -> bool {
+    #[cfg(windows)]
+    {
+        imp::can_elevate()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Ask Windows to relaunch this executable through the user's UAC prompt.
+pub fn restart_elevated(hidden: bool) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        imp::restart_elevated(hidden)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hidden;
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// Open a URL or a file with the system's default handler.
 pub fn open(target: &str) -> std::io::Result<()> {
     imp::open(target)

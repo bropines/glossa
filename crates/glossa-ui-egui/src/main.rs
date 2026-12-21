@@ -290,6 +290,7 @@ pub struct Shell {
     /// Start a fresh copy of the program once this one has shut down (a
     /// setting that only applies at start-up changed).
     pub restart: bool,
+    pub elevate: bool,
     /// Mouse mode's watcher; like the hotkeys it outlives the GUI.
     pub mouse: mouse::MouseHub,
     /// Problems met while starting, for the first GUI run to show.
@@ -349,6 +350,19 @@ fn main() -> eframe::Result<()> {
         ),
         None => Paths::discover(),
     };
+    // Only the standard login command may request UAC. The elevated copy
+    // sees its own token and skips this step. On refusal continue normally.
+    if launch.hidden
+        && std::env::args().skip(1).eq(["--hidden"])
+        && std::env::var_os("GLOSSA_HOME").is_none()
+        && glossa_platform::shell::can_elevate()
+        && glossa_platform::autostart::is_autostart_enabled()
+        && glossa_core::Config::load(&paths.config_file())
+            .is_ok_and(|cfg| cfg.general.start_with_system && cfg.general.admin_at_login)
+        && glossa_platform::shell::restart_elevated(true).is_ok()
+    {
+        return Ok(());
+    }
     init_logging(&paths);
     if let Some(skipped) = SKIPPED_ARGS.get() {
         tracing::warn!("command line: {skipped}");
@@ -570,8 +584,10 @@ fn main() -> eframe::Result<()> {
     }
 
     let mut restart = false;
+    let mut elevate = false;
     if let Some(shell) = slot.borrow_mut().take() {
         restart = shell.restart;
+        elevate = shell.elevate;
         if let Some(server) = shell.server {
             server.stop();
         }
@@ -584,7 +600,13 @@ fn main() -> eframe::Result<()> {
         // this one.
         drop(instance.take());
         drop(dbus.take());
-        let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--hidden").collect();
+        if elevate {
+            match glossa_platform::shell::restart_elevated(false) {
+                Ok(()) => return Ok(()),
+                Err(e) => tracing::warn!("elevation cancelled or failed, restarting normally: {e}"),
+            }
+        }
+        let args: Vec<String> = std::env::args().skip(1).filter(|a| !elevate && a != "--hidden").collect();
         match std::env::current_exe().map(|exe| std::process::Command::new(exe).args(&args).spawn()) {
             Ok(Ok(_)) => tracing::info!("restarting"),
             Ok(Err(e)) | Err(e) => tracing::error!("could not restart: {e}"),
@@ -693,6 +715,7 @@ fn build_shell(engine: Engine, wake: Arc<Wake>) -> Shell {
         pending: Vec::new(),
         quit: false,
         restart: false,
+        elevate: false,
         mouse: mouse::MouseHub::new({
             let w = wake_for_mouse.clone();
             Arc::new(move || w.wake())

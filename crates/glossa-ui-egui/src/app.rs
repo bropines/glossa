@@ -151,6 +151,7 @@ pub struct GlossaApp {
     quitting: bool,
     /// Quitting to start again (see [`GlossaApp::restart`]).
     restarting: bool,
+    elevate: bool,
     frames: u64,
     /// The text zoom changed (Ctrl+wheel, Ctrl+plus/minus) and is waiting
     /// to be saved.
@@ -275,6 +276,7 @@ impl GlossaApp {
             started: false,
             quitting: false,
             restarting: false,
+            elevate: false,
             frames: 0,
             zoom_changed: None,
             transparent_root,
@@ -1104,6 +1106,12 @@ impl GlossaApp {
     /// The user went back to editing instead of quitting.
     pub fn cancel_quit(&mut self) {
         self.restarting = false;
+        self.elevate = false;
+    }
+
+    pub fn restart_as_admin(&mut self) {
+        self.elevate = true;
+        self.restart();
     }
 
     /// Quit, and start a fresh copy once everything is shut down: for
@@ -1403,6 +1411,7 @@ impl eframe::App for GlossaApp {
             // Unless this was an unload, the window closing means quitting.
             quit: !self.unloading || self.quitting,
             restart: self.restarting,
+            elevate: self.elevate,
             mouse: self.mouse.take().unwrap_or_else(|| {
                 let w = self.wake.clone();
                 crate::mouse::MouseHub::new(Arc::new(move || w.wake()))

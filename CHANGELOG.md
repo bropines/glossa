@@ -7,6 +7,13 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Added
+
+- Choose shortcut modifiers and keys with the mouse, including the Windows
+  key. Shortcut instructions wrap underneath the field.
+- On Windows, request a one-off restart as administrator or remember the
+  UAC request at sign-in. Declining the prompt keeps normal permissions.
+
 ### Fixed
 
 - On Windows, hide dropdown windows before releasing their drawing surfaces

@@ -347,6 +347,7 @@ pub fn open_at(app: &mut GlossaApp, name: &str) {
     // shown once starting at login has been turned on (shown, not done).
     if let Some(st) = app.options.as_mut() {
         match name {
+            "hotkey" => st.page = Page::Hotkeys,
             "font" => st.fonts.open_now = true,
             "autostart" => {
                 st.autostart = true;
@@ -797,6 +798,12 @@ fn basics(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     let d = &mut st.draft;
     group(ui, &look, &app.t("options.basics.general_group"), |ui| {
         ui.checkbox(&mut st.autostart, app.t(glossa_platform::shell::SHELL.autostart_label));
+        if app.session.display == glossa_platform::DisplayServer::Windows {
+            ui.add_enabled_ui(st.autostart, |ui| {
+                ui.checkbox(&mut d.general.admin_at_login, app.t("options.admin_at_login"))
+                    .on_hover_text(app.t("options.admin_hint"));
+            });
+        }
         if let Some(status) = st.login_status_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             st.login_status = Some(status);
             st.login_status_rx = None;
@@ -894,6 +901,17 @@ fn basics(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
         ui.checkbox(&mut d.history.clear_on_exit, app.t("options.basics.clear_history_on_exit"));
         ui.checkbox(&mut d.history.expand_items, app.t("options.basics.expand_items"));
     });
+    if glossa_platform::shell::can_elevate() {
+        ui.vertical(|ui| {
+            if ui.button(app.t("options.admin")).clicked()
+                && !apply(app, st)
+                && st.message.as_ref().is_some_and(|(_, error)| !error)
+            {
+                app.restart_as_admin();
+            }
+            ui.label(RichText::new(app.t("options.admin_hint")).small().weak());
+        });
+    }
 }
 
 fn hotkeys(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
@@ -924,47 +942,57 @@ fn hotkeys(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     }
     ui.add_space(6.0);
     let conflicts = d.hotkeys.conflicts();
-    egui::Grid::new("hotkeys").num_columns(2).striped(true).spacing(vec2(24.0, 6.0)).show(ui, |ui| {
-        ui.label(RichText::new(app.t("options.hotkeys.action")).strong());
-        ui.label(RichText::new(app.t("options.hotkeys.hotkey")).strong());
-        ui.end_row();
-        for action in Action::ALL {
-            if action == Action::Quit || !action.offered() {
-                continue;
-            }
-            ui.label(app.t(&format!("action.{}", action.id())));
-            let current = d.hotkeys.bindings.get(&action).cloned();
-            ui.horizontal(|ui| {
-                if let Some(change) = crate::widgets::hotkey_field(
-                    ui,
-                    action.id(),
-                    current.as_ref(),
-                    &app.t("options.hotkeys.press_keys"),
-                ) {
-                    match change {
-                        Some(hk) => {
-                            d.hotkeys.bindings.insert(action, hk);
-                        }
-                        None => {
-                            d.hotkeys.bindings.remove(&action);
-                        }
-                    }
-                }
-                if let Some(hk) = &current {
-                    if let Some((_, others)) = conflicts.iter().find(|(k, _)| k == hk) {
-                        let names: Vec<String> = others
-                            .iter()
-                            .filter(|a| **a != action)
-                            .map(|a| app.t(&format!("action.{}", a.id())))
-                            .collect();
-                        ui.label(RichText::new("!").strong().color(app.look.error()))
-                            .on_hover_text(app.locale.fmt("options.hotkeys.conflict", &names.join(", ")));
-                    }
-                }
-            });
+    egui::Grid::new("hotkeys")
+        .num_columns(2)
+        .max_col_width((ui.available_width() - 276.0).max(140.0))
+        .striped(true)
+        .spacing(vec2(24.0, 6.0))
+        .show(ui, |ui| {
+            ui.label(RichText::new(app.t("options.hotkeys.action")).strong());
+            ui.label(RichText::new(app.t("options.hotkeys.hotkey")).strong());
             ui.end_row();
-        }
-    });
+            for action in Action::ALL {
+                if action == Action::Quit || !action.offered() {
+                    continue;
+                }
+                ui.label(app.t(&format!("action.{}", action.id())));
+                let current = d.hotkeys.bindings.get(&action).cloned();
+                ui.horizontal_top(|ui| {
+                    if action == Action::ShowMainWindow
+                        && app.launch.screenshot.as_ref().is_some_and(|(what, _)| what == "options:hotkey")
+                    {
+                        crate::widgets::start_hotkey_edit(ui, action.id());
+                    }
+                    if let Some(change) = crate::widgets::hotkey_field(
+                        ui,
+                        action.id(),
+                        current.as_ref(),
+                        &app.t("options.hotkeys.press_keys"),
+                    ) {
+                        match change {
+                            Some(hk) => {
+                                d.hotkeys.bindings.insert(action, hk);
+                            }
+                            None => {
+                                d.hotkeys.bindings.remove(&action);
+                            }
+                        }
+                    }
+                    if let Some(hk) = &current {
+                        if let Some((_, others)) = conflicts.iter().find(|(k, _)| k == hk) {
+                            let names: Vec<String> = others
+                                .iter()
+                                .filter(|a| **a != action)
+                                .map(|a| app.t(&format!("action.{}", a.id())))
+                                .collect();
+                            ui.label(RichText::new("!").strong().color(app.look.error()))
+                                .on_hover_text(app.locale.fmt("options.hotkeys.conflict", &names.join(", ")));
+                        }
+                    }
+                });
+                ui.end_row();
+            }
+        });
     panel_hotkeys(app, ui, &mut st.draft, &panels);
 }
 
@@ -983,33 +1011,38 @@ fn panel_hotkeys(app: &GlossaApp, ui: &mut egui::Ui, d: &mut glossa_core::Config
     }
     ui.add_space(10.0);
     ui.label(RichText::new(app.t("options.hotkeys.panels")).strong());
-    egui::Grid::new("panel-hotkeys").num_columns(2).striped(true).spacing(vec2(24.0, 6.0)).show(ui, |ui| {
-        for (id, title) in rows {
-            ui.label(&title).on_hover_text(&id);
-            let current = d.hotkeys.panels.get(&id).cloned();
-            ui.horizontal(|ui| {
-                let salt = format!("panel-hotkey-{id}");
-                if let Some(change) =
-                    crate::widgets::hotkey_field(ui, &salt, current.as_ref(), &app.t("options.hotkeys.press_keys"))
-                {
-                    match change {
-                        Some(hk) => {
-                            d.hotkeys.panels.insert(id.clone(), hk);
-                        }
-                        None => {
-                            d.hotkeys.panels.remove(&id);
+    egui::Grid::new("panel-hotkeys")
+        .num_columns(2)
+        .max_col_width((ui.available_width() - 276.0).max(140.0))
+        .striped(true)
+        .spacing(vec2(24.0, 6.0))
+        .show(ui, |ui| {
+            for (id, title) in rows {
+                ui.label(&title).on_hover_text(&id);
+                let current = d.hotkeys.panels.get(&id).cloned();
+                ui.horizontal_top(|ui| {
+                    let salt = format!("panel-hotkey-{id}");
+                    if let Some(change) =
+                        crate::widgets::hotkey_field(ui, &salt, current.as_ref(), &app.t("options.hotkeys.press_keys"))
+                    {
+                        match change {
+                            Some(hk) => {
+                                d.hotkeys.panels.insert(id.clone(), hk);
+                            }
+                            None => {
+                                d.hotkeys.panels.remove(&id);
+                            }
                         }
                     }
-                }
-                let failed = app.hotkey_errors.iter().find(|(_, p, _)| p.as_deref() == Some(id.as_str()));
-                if let Some((action, panel, e)) = failed {
-                    let text = crate::hotkey_error_text(&app.locale, *action, panel.as_deref(), e);
-                    ui.label(RichText::new("!").strong().color(app.look.error())).on_hover_text(text);
-                }
-            });
-            ui.end_row();
-        }
-    });
+                    let failed = app.hotkey_errors.iter().find(|(_, p, _)| p.as_deref() == Some(id.as_str()));
+                    if let Some((action, panel, e)) = failed {
+                        let text = crate::hotkey_error_text(&app.locale, *action, panel.as_deref(), e);
+                        ui.label(RichText::new("!").strong().color(app.look.error())).on_hover_text(text);
+                    }
+                });
+                ui.end_row();
+            }
+        });
 }
 
 fn internet(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {

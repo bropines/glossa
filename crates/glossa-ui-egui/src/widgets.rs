@@ -494,19 +494,94 @@ pub fn hotkey_label(hotkey: &Hotkey) -> String {
     hotkey_parts(hotkey).join("+")
 }
 
+pub fn start_hotkey_edit(ui: &Ui, salt: &str) {
+    begin_capture(ui, hotkey_capture_id(ui, salt));
+}
+
+fn begin_capture(ui: &Ui, id: egui::Id) {
+    ui.data_mut(|d| {
+        d.insert_temp(id, true);
+        d.insert_temp(egui::Id::unique("editing-hotkey"), id);
+        d.insert_temp(id.with("mods"), glossa_core::hotkey::Modifiers::default());
+    });
+}
+
 /// A hotkey field: shows the chord; click, then press a combination.
 /// Escape cancels, Backspace clears. Returns `Some(new)` when it changed
 /// (`Some(None)` for cleared).
 pub fn hotkey_field(ui: &mut Ui, id_salt: &str, current: Option<&Hotkey>, prompt: &str) -> Option<Option<Hotkey>> {
+    use glossa_core::hotkey::Modifiers;
     let id = hotkey_capture_id(ui, id_salt);
-    let capturing = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
-    let text =
-        if capturing { prompt.to_owned() } else { current.map(|h| hotkey_parts(h).join(" + ")).unwrap_or_default() };
-    let resp = ui.add(egui::Button::new(RichText::new(text).italics_if(capturing)).min_size(vec2(170.0, 0.0)));
-    if resp.clicked() {
-        ui.data_mut(|d| d.insert_temp(id, !capturing));
-    }
-    hotkey_capture(ui, id)
+    let active = egui::Id::unique("editing-hotkey");
+    let capturing = ui.data(|d| d.get_temp::<egui::Id>(active) == Some(id));
+    let mut result = None;
+    ui.vertical(|ui| {
+        let text = current.map(|h| hotkey_parts(h).join(" + ")).unwrap_or_default();
+        let response = ui.add(egui::Button::new(text).selected(capturing).min_size(vec2(170.0, 0.0)));
+        if response.clicked() {
+            if capturing {
+                ui.data_mut(|d| {
+                    d.remove::<egui::Id>(active);
+                    d.remove::<bool>(id);
+                });
+            } else {
+                begin_capture(ui, id);
+            }
+            ui.ctx().request_repaint();
+            return;
+        }
+        if !capturing {
+            return;
+        }
+        ui.set_width(244.0);
+        let mut mods = ui.data(|d| d.get_temp::<Modifiers>(id.with("mods"))).unwrap_or_default();
+        let names = glossa_platform::shell::SHELL.modifier_names;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            for (name, value) in [
+                (names.ctrl, &mut mods.ctrl),
+                (names.alt, &mut mods.alt),
+                (names.shift, &mut mods.shift),
+                (names.meta, &mut mods.meta),
+            ] {
+                if ui.add(egui::Button::new(name).selected(*value)).clicked() {
+                    *value = !*value;
+                }
+            }
+            egui::ComboBox::from_id_salt(id.with("key")).width(42.0).selected_text("+").show_ui(ui, |ui| {
+                for key in Hotkey::key_names() {
+                    if ui.selectable_label(false, key).clicked() {
+                        result = Some(Some(Hotkey::new(mods, key)));
+                    }
+                }
+            });
+        });
+        ui.add(egui::Label::new(RichText::new(prompt).small().weak()).wrap());
+        if response.clicked_elsewhere()
+            && !ui.min_rect().contains(ui.ctx().pointer_interact_pos().unwrap_or_default())
+            && result.is_none()
+            && !egui::Popup::is_any_open(ui.ctx())
+        {
+            ui.data_mut(|d| d.remove::<bool>(id));
+        }
+        ui.data_mut(|d| d.insert_temp(id.with("mods"), mods));
+        if result.is_none() {
+            result = hotkey_capture(ui, id);
+            if let Some(Some(hk)) = &mut result {
+                hk.mods.ctrl |= mods.ctrl;
+                hk.mods.alt |= mods.alt;
+                hk.mods.shift |= mods.shift;
+                hk.mods.meta |= mods.meta;
+            }
+        }
+        if result.is_some() || !ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
+            ui.data_mut(|d| {
+                d.remove::<egui::Id>(active);
+                d.remove::<bool>(id);
+            });
+        }
+    });
+    result
 }
 
 /// Where a hotkey field keeps whether it is waiting for a combination.
@@ -543,7 +618,7 @@ pub fn hotkey_capture(ui: &mut Ui, id: egui::Id) -> Option<Option<Hotkey>> {
                             },
                             if modifiers.alt { "Alt+" } else { "" },
                             if modifiers.shift { "Shift+" } else { "" },
-                            if modifiers.mac_cmd { "Meta+" } else { "" },
+                            if modifiers.mac_cmd || glossa_platform::input::windows_key_down() { "Meta+" } else { "" },
                             k.name()
                         )
                         .parse::<Hotkey>()
@@ -561,20 +636,6 @@ pub fn hotkey_capture(ui: &mut Ui, id: egui::Id) -> Option<Option<Hotkey>> {
             result
         }
         None => None,
-    }
-}
-
-trait ItalicsIf {
-    fn italics_if(self, on: bool) -> Self;
-}
-
-impl ItalicsIf for RichText {
-    fn italics_if(self, on: bool) -> Self {
-        if on {
-            self.italics()
-        } else {
-            self
-        }
     }
 }
 
@@ -601,6 +662,29 @@ mod tests {
         });
         frame.textures_delta.clear();
         out
+    }
+
+    #[test]
+    fn gui_modifiers_and_a_physical_key_form_one_shortcut() {
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::Key {
+            key: egui::Key::S,
+            physical_key: Some(egui::Key::S),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let mut result = None;
+        let mut frame = ctx.run_ui(input, |ui| {
+            start_hotkey_edit(ui, "test");
+            let id = hotkey_capture_id(ui, "test");
+            let mods = glossa_core::hotkey::Modifiers { alt: true, meta: true, ..Default::default() };
+            ui.data_mut(|d| d.insert_temp(id.with("mods"), mods));
+            result = hotkey_field(ui, "test", None, "Press keys");
+        });
+        frame.textures_delta.clear();
+        assert_eq!(result, Some(Some("Alt+Win+S".parse().unwrap())));
     }
 
     #[test]

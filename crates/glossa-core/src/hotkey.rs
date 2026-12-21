@@ -281,6 +281,11 @@ pub struct Hotkey {
 }
 
 impl Hotkey {
+    /// Canonical spellings for shortcut pickers and configuration editors.
+    pub fn key_names() -> impl Iterator<Item = &'static str> {
+        KEYS.iter().map(|(name, _)| *name)
+    }
+
     pub fn new(mods: Modifiers, key: impl Into<String>) -> Self {
         Self { mods, key: Key(key.into()) }
     }

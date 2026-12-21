@@ -108,6 +108,9 @@ pub struct General {
     /// system.
     pub ui_language: String,
     pub start_with_system: bool,
+    /// Ask for UAC approval at Windows login. Never used for manual foreground launches.
+    #[serde(default)]
+    pub admin_at_login: bool,
 
     /// The user's own language. Detection uses the pair below to pick a
     /// direction: text in the first language goes to the second, and anything
@@ -209,6 +212,7 @@ impl Default for General {
         Self {
             ui_language: String::new(),
             start_with_system: false,
+            admin_at_login: false,
             first_language: LangId::RUSSIAN,
             second_language: LangId::ENGLISH,
             speech_language: LangId::RUSSIAN,
