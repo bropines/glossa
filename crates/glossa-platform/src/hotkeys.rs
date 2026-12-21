@@ -428,6 +428,13 @@ mod portal_backend {
         /// `None`). Fails when there is no session bus or the portal has no
         /// GlobalShortcuts interface.
         pub fn start(portal: Option<Portal>) -> Result<PortalHotkeys, String> {
+            Self::start_with_session(portal, Arc::default())
+        }
+
+        pub(super) fn start_with_session(
+            portal: Option<Portal>,
+            current: Arc<Mutex<Option<String>>>,
+        ) -> Result<PortalHotkeys, String> {
             let wanted = Arc::new(Mutex::new(BTreeMap::new()));
             let waker: Waker = Arc::new(Mutex::new(None));
             let (changed, changes) = mpsc::channel();
@@ -456,7 +463,7 @@ mod portal_backend {
                             return;
                         }
                     }
-                    run(portal, changes, shared);
+                    run(portal, changes, shared, current);
                 })
                 .map_err(|e| e.to_string())?;
             match ready.recv_timeout(PROBE_WAIT) {
@@ -529,9 +536,7 @@ mod portal_backend {
             .collect()
     }
 
-    fn run(portal: Portal, changes: mpsc::Receiver<()>, shared: Shared) {
-        // The session whose activations count; older sessions' are ignored.
-        let current: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    fn run(portal: Portal, changes: mpsc::Receiver<()>, shared: Shared, current: Arc<Mutex<Option<String>>>) {
         match async_io::block_on(portal.activations()) {
             Ok(stream) => {
                 let (current, waker, events) = (current.clone(), shared.waker.clone(), shared.events.clone());
@@ -887,7 +892,12 @@ mod tests {
             return;
         };
         let conn = async_io::block_on(zbus::Connection::session()).unwrap();
-        let backend = portal_backend::PortalHotkeys::start(Some(Portal::with(conn, &fake.name))).unwrap();
+        let current = std::sync::Arc::default();
+        let backend = portal_backend::PortalHotkeys::start_with_session(
+            Some(Portal::with(conn, &fake.name)),
+            std::sync::Arc::clone(&current),
+        )
+        .unwrap();
         let mut s = HotkeyService { backend: Backend::Portal(backend), queue: VecDeque::new() };
         assert!(s.uses_portal());
         let woken = std::sync::Arc::new(AtomicUsize::new(0));
@@ -929,6 +939,9 @@ mod tests {
         std::thread::sleep(Duration::from_millis(700));
         assert_eq!(fake.state.lock().unwrap().binds.len(), 1, "an unchanged set is not bound again");
 
+        // The fake records BindShortcuts before the client receives its
+        // reply. Wait for the client to accept the session before firing.
+        wait_for("the first session to become active", &|| current.lock().unwrap().as_ref() == Some(&session));
         fake.activate(&session, "text_recognition");
         fake.activate(&session, "no_such_action");
         wait_for("the activation", &|| woken.load(Ordering::SeqCst) > 0);
@@ -942,6 +955,7 @@ mod tests {
         assert_ne!(new_session, session);
         assert_eq!(list[0].2.as_deref(), Some("CTRL+ALT+t"));
         wait_for("the old session to close", &|| fake.state.lock().unwrap().closed.contains(&session));
+        wait_for("the second session to become active", &|| current.lock().unwrap().as_ref() == Some(&new_session));
         fake.activate(&session, "show_popup");
         fake.activate(&new_session, "show_popup");
         wait_for("the second activation", &|| woken.load(Ordering::SeqCst) > 1);
