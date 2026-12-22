@@ -267,6 +267,9 @@ pub fn show_icon(app: &mut GlossaApp, ctx: &egui::Context) {
         .with_position(icon.pos)
         .with_inner_size([ICON_SIZE, ICON_SIZE]);
     let look = app.look.clone();
+    // On Windows 10 without a transparent root, immediate viewports clear onto
+    // an opaque backbuffer, so rounded corners would leave black triangles.
+    let radius = if app.child_rounded(ICON_TITLE) || app.transparent_root() { 6.0 } else { 0.0 };
     let mut clicked = false;
     let mut hovered = false;
     ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(ICON_TITLE), builder, |ui, _| {
@@ -274,7 +277,7 @@ pub fn show_icon(app: &mut GlossaApp, ctx: &egui::Context) {
             let (rect, resp) = ui.allocate_exact_size(vec2(ICON_SIZE, ICON_SIZE), Sense::click());
             hovered = resp.hovered();
             let fill = if hovered { look.accent() } else { look.accent().gamma_multiply(0.85) };
-            ui.painter().rect_filled(rect, 6.0, fill);
+            ui.painter().rect_filled(rect, radius, fill);
             crate::icons::paint(ui.painter(), rect.shrink(5.0), crate::icons::Icon::Translate, egui::Color32::WHITE);
             clicked = resp.on_hover_text(app.t("mouse.translate")).clicked();
         });

@@ -469,13 +469,14 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
     let fill = look.popup_fill(&cfg, app.child_blurred(POPUP_TITLE));
     let border = if cfg.show_border { look.popup_frame_width.max(0.0) } else { 0.0 };
     // Rounded as the theme rounds overlays where the window's corners can
-    // be see-through: a translucent window with no backdrop (a backdrop
-    // fills the whole rectangle, and would show square behind them).
-    // Where the system rounds the window itself (macOS), the frame follows
-    // its corners whatever the window is drawn with.
-    let see_through = !glossa_platform::shell::SHELL.transparency_needs_alpha_root || app.transparent_root();
+    // be see-through: a transparent root with no backdrop (a backdrop fills
+    // the whole rectangle, and on Windows 10 without a transparent root
+    // immediate viewports clear onto an opaque backbuffer, leaving black
+    // triangles outside rounded corners). Where the system rounds the window
+    // itself (macOS), the frame follows its corners whatever the window is
+    // drawn with.
     let overlay_radius = popup_radius(&look);
-    let radius = if app.child_rounded(POPUP_TITLE) || (see_through && !look.popup_backdrop.is_some()) {
+    let radius = if app.child_rounded(POPUP_TITLE) || (app.transparent_root() && !look.popup_backdrop.is_some()) {
         overlay_radius
     } else {
         0.0
