@@ -648,6 +648,7 @@ Set in *Options → Modules*, except `disabled`. See
 | `dirs` | array of paths | `[]` | Extra folders to look for modules in, after the built-in ones. |
 | `python` | string | `"auto"` | Which Python runs Python modules. `auto`: a Python 3.8 or newer installed on the machine for a module without dependencies, and otherwise the managed Python, which Glossa downloads once (about 25 MB) into `runtimes/`. `system`: always an installed one. `managed`: always Glossa's own. Anything else is the interpreter to use: a path, or a command line such as `py -3`. Empty means `auto`. A module with dependencies gets its own environment in `venvs/` whichever is chosen. See [modules/README.md](modules/README.md#python-dependencies). |
 | `java` | string | `""` | `java` for Java modules: the executable or a Java home folder. Empty looks in `JAVA_HOME`, on `PATH` and in the usual install folders. |
+| `editor` | string | `""` | Preferred external code editor for opening module projects: an id (`antigravity`, `cursor`, `code`, `zed`, `codium`, `windsurf`) or a command/executable path. Empty picks the first detected editor. |
 | `allow_native` | bool | `true` | Load native (shared library) modules. They run with the program's full privileges. |
 | `allow_legacy_scripts` | bool | `true` | Load classic QTranslate `Service.js` scripts. |
 | `call_timeout_ms` | integer | `30000` | Time limit for one call into a module, 1000–600 000 ms. |

@@ -13,7 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use egui::RichText;
 use glossa_engine::module_dev::{
-    self, ModuleFile, ModuleReport, Problem, ReloadOutcome, Severity, Template, TestStatus,
+    self, ModuleFile, ModuleReport, NewModuleOptions, Problem, ReloadOutcome, Severity, TestStatus,
 };
 use glossa_modules::log_tap::LogTap;
 use glossa_modules::{OptionValues, SettingsPage};
@@ -35,8 +35,8 @@ const EDIT_LIMIT: usize = 512 << 10;
 pub enum Target {
     /// A module folder that can be edited where it is.
     Dir(PathBuf),
-    /// A new module from a template, with this name.
-    New(Template, String),
+    /// A new module from a template, with these options.
+    New(NewModuleOptions),
     /// A bundled or installed module, copied to the user's folder first.
     Copy(String),
 }
@@ -50,6 +50,8 @@ struct Buffer {
     lang: Lang,
     /// Too large to edit comfortably: shown, searchable, not editable.
     read_only: bool,
+    /// Last-seen modification time on disk, to detect external edits.
+    mtime: Option<std::time::SystemTime>,
     editor: EditorState,
 }
 
@@ -73,10 +75,11 @@ enum Reply {
     /// The folder is ready (copied or created): what to edit.
     Ready(Result<PathBuf, String>),
     Files(Vec<ModuleFile>),
-    Opened(String, Result<String, String>),
+    Opened(String, Result<(String, Option<std::time::SystemTime>), String>),
     /// Files saved (or the error), then the check that followed.
     Saved {
         written: Vec<(String, String)>,
+        mtimes: Vec<(String, Option<std::time::SystemTime>)>,
         error: Option<String>,
     },
     Checked {
@@ -85,6 +88,14 @@ enum Reply {
     },
     Reloaded(Result<ReloadOutcome, String>),
     Tested(Box<ModuleReport>),
+    /// Checked for external edits on disk; nothing changed.
+    ExternalNone,
+    /// Clean open files changed on disk and were reloaded.
+    ExternalChanged {
+        updated: Vec<(String, String, Option<std::time::SystemTime>)>,
+        reload: Result<ReloadOutcome, String>,
+        info: Option<Box<Info>>,
+    },
 }
 
 /// What the manifest says, for the title and the preview.
@@ -150,6 +161,10 @@ pub struct ModuleEditor {
     /// Run the tests as soon as the module is ready (`--screenshot
     /// module-editor:test`).
     test_on_ready: bool,
+    /// Code editors detected once when the window opened.
+    detected_editors: Vec<glossa_platform::shell::EditorInfo>,
+    /// Whether the editor viewport had focus on the previous frame.
+    was_focused: bool,
 }
 
 /// Open the editor on `target`, or bring it forward (a different module
@@ -193,6 +208,8 @@ pub fn open(app: &mut GlossaApp, target: Target) {
         first_check: true,
         pending_jump: None,
         test_on_ready: false,
+        detected_editors: glossa_platform::shell::detect_editors(),
+        was_focused: false,
     };
     let engine = app.engine.clone();
     let locale = app.locale.clone();
@@ -200,7 +217,7 @@ pub fn open(app: &mut GlossaApp, target: Target) {
         let described = |e| crate::app::describe_error(&locale, &e);
         Reply::Ready(match target {
             Target::Dir(d) => Ok(d),
-            Target::New(t, name) => engine.new_module(t, &name).map_err(described),
+            Target::New(opts) => engine.new_module_with(opts).map_err(described),
             Target::Copy(id) => engine.copy_module_to_user(&id).map_err(described),
         })
     });
@@ -238,7 +255,9 @@ impl ModuleEditor {
         let path = path.to_owned();
         self.focus_on = Some(path.clone());
         self.spawn(ctx, move || {
-            let r = module_dev::read_module_file(&dir, &path).map_err(|e| e.to_string());
+            let r = module_dev::read_module_file(&dir, &path)
+                .map(|text| (text, file_mtime(&dir, &path)))
+                .map_err(|e| e.to_string());
             Reply::Opened(path, r)
         });
     }
@@ -273,13 +292,15 @@ impl ModuleEditor {
             // Each file as it was handed over, once it is on disk; the
             // buffers count as saved only from what really was written.
             let mut written = Vec::new();
+            let mut mtimes = Vec::new();
             for (p, t) in dirty {
                 if let Err(e) = module_dev::save_module_file(&dir, &p, &t) {
-                    return Reply::Saved { written, error: Some(format!("{p}: {e}")) };
+                    return Reply::Saved { written, mtimes, error: Some(format!("{p}: {e}")) };
                 }
+                mtimes.push((p.clone(), file_mtime(&dir, &p)));
                 written.push((p, t));
             }
-            Reply::Saved { written, error: None }
+            Reply::Saved { written, mtimes, error: None }
         });
     }
 
@@ -297,6 +318,35 @@ impl ModuleEditor {
         let engine = app.engine.clone();
         self.drawer = Drawer::Tests;
         self.spawn(&app.ctx, move || Reply::Tested(Box::new(engine.test_module(&dir))));
+    }
+
+    fn check_external_changes(&mut self, app: &GlossaApp) {
+        let Some(dir) = self.dir.clone() else { return };
+        let tracked: Vec<(String, std::time::SystemTime)> =
+            self.tabs.iter().filter(|b| !b.dirty()).filter_map(|b| b.mtime.map(|m| (b.path.clone(), m))).collect();
+        if tracked.is_empty() {
+            return;
+        }
+        let engine = app.engine.clone();
+        let locale = app.locale.clone();
+        let lang = app.locale.code.clone();
+        self.spawn(&app.ctx, move || {
+            let mut updated = Vec::new();
+            for (path, old_mtime) in tracked {
+                let Some(new_mtime) = file_mtime(&dir, &path) else { continue };
+                if new_mtime > old_mtime {
+                    if let Ok(text) = module_dev::read_module_file(&dir, &path) {
+                        updated.push((path, text, Some(new_mtime)));
+                    }
+                }
+            }
+            if updated.is_empty() {
+                return Reply::ExternalNone;
+            }
+            let reload = engine.reload_module_approved(&dir).map_err(|e| crate::app::describe_error(&locale, &e));
+            let info = manifest_info(&dir, &lang).map(Box::new);
+            Reply::ExternalChanged { updated, reload, info }
+        });
     }
 
     /// Act on what the workers sent back.
@@ -330,12 +380,13 @@ impl ModuleEditor {
                         self.go_to(&app.ctx, &file, line, col);
                     }
                 }
-                Reply::Opened(path, Ok(text)) => {
+                Reply::Opened(path, Ok((text, mtime))) => {
                     if !self.tabs.iter().any(|b| b.path == path) {
                         let lang = Lang::for_path(&path);
                         let front = self.focus_on.as_deref() == Some(path.as_str()) || self.tabs.is_empty();
                         self.tabs.push(Buffer {
                             read_only: text.len() > EDIT_LIMIT,
+                            mtime,
                             saved: text.clone(),
                             text,
                             lang,
@@ -349,8 +400,13 @@ impl ModuleEditor {
                     self.apply_pending_jump();
                 }
                 Reply::Opened(_, Err(e)) => self.status = Some((e, true)),
-                Reply::Saved { written, error } => {
+                Reply::Saved { written, mtimes, error } => {
                     mark_saved(&mut self.tabs, &written);
+                    for (path, mtime) in mtimes {
+                        if let Some(b) = self.tabs.iter_mut().find(|b| b.path == path) {
+                            b.mtime = mtime;
+                        }
+                    }
                     if let Some(e) = error {
                         // Nothing is closed or quit over files that are not
                         // on disk.
@@ -415,6 +471,31 @@ impl ModuleEditor {
                 Reply::Tested(report) => {
                     self.report = Some(*report);
                     self.drawer = Drawer::Tests;
+                }
+                Reply::ExternalNone => {}
+                Reply::ExternalChanged { updated, reload, info } => {
+                    for (path, text, mtime) in updated {
+                        if let Some(b) = self.tabs.iter_mut().find(|b| b.path == path && !b.dirty()) {
+                            b.read_only = text.len() > EDIT_LIMIT;
+                            b.saved = text.clone();
+                            b.text = text;
+                            b.mtime = mtime;
+                        }
+                    }
+                    if let Some(info) = info {
+                        self.adopt_info(app, *info);
+                    }
+                    match reload {
+                        Ok(_) => {
+                            let msg = app.t("module_editor.reloaded_from_disk");
+                            self.status = Some((msg.clone(), false));
+                            app.notify(msg, false);
+                        }
+                        Err(e) => {
+                            self.status = Some((e.clone(), true));
+                            app.notify(e, true);
+                        }
+                    }
                 }
             }
         }
@@ -531,6 +612,29 @@ fn mark_saved(tabs: &mut [Buffer], written: &[(String, String)]) {
     }
 }
 
+fn file_mtime(dir: &std::path::Path, rel: &str) -> Option<std::time::SystemTime> {
+    std::fs::metadata(dir.join(rel)).and_then(|m| m.modified()).ok()
+}
+
+pub(crate) fn pick_editor<'a>(
+    editors: &'a [glossa_platform::shell::EditorInfo],
+    preferred: &str,
+) -> Option<&'a glossa_platform::shell::EditorInfo> {
+    let trimmed = preferred.trim();
+    if trimmed.is_empty() {
+        editors.first()
+    } else {
+        editors.iter().find(|e| e.id.eq_ignore_ascii_case(trimmed))
+    }
+}
+
+pub(crate) fn open_dir_in_editor(app: &mut GlossaApp, preferred: &str, dir: &std::path::Path) {
+    if glossa_platform::shell::open_in_editor(preferred, dir).is_err() {
+        app.notify(app.t("options.modules.no_editor_found"), false);
+        let _ = crate::app::open_with_system(&dir.to_string_lossy());
+    }
+}
+
 /// The id, name, version and settings page (in `lang`, with the module's
 /// `locales/`) from the folder's `module.toml`, if it loads.
 fn manifest_info(dir: &std::path::Path, lang: &str) -> Option<Info> {
@@ -553,6 +657,11 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     let mut open = true;
     let custom = crate::chrome::custom(&app.cfg);
     ctx.show_viewport_immediate(crate::chrome::viewport(VIEWPORT), builder, |ui, _| {
+        let focused = ui.input(|i| i.focused);
+        if focused && !ed.was_focused {
+            ed.check_external_changes(app);
+        }
+        ed.was_focused = focused;
         if ui.input(|i| i.viewport().close_requested()) {
             if ed.dirty() && !ed.discarded {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -661,6 +770,16 @@ fn toolbar(app: &mut GlossaApp, ui: &mut egui::Ui, ed: &mut ModuleEditor) {
             if ui.add_enabled(ready, egui::Button::new(app.t("editor.open_folder"))).clicked() {
                 if let Some(d) = &ed.dir {
                     let _ = crate::app::open_with_system(&d.to_string_lossy());
+                }
+            }
+            let editor_label = match pick_editor(&ed.detected_editors, &app.cfg.modules.editor) {
+                Some(info) => app.locale.fmt("options.modules.open_in_editor", info.name),
+                None => app.t("module_editor.open_in_editor"),
+            };
+            if ui.add_enabled(ready, egui::Button::new(editor_label)).clicked() {
+                if let Some(d) = ed.dir.clone() {
+                    let preferred = app.cfg.modules.editor.clone();
+                    open_dir_in_editor(app, &preferred, &d);
                 }
             }
             if ed.busy > 0 {
@@ -1020,6 +1139,7 @@ mod tests {
             saved: saved.into(),
             lang: Lang::Plain,
             read_only: false,
+            mtime: None,
             editor: EditorState::default(),
         }
     }

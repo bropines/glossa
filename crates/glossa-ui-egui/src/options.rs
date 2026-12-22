@@ -239,8 +239,13 @@ pub struct OptionsState {
     /// A running check of a module's files, and the last outcome.
     assets_check: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     assets_note: Option<(String, bool)>,
-    /// The module editor's "New module" row: the template and the name.
+    /// The module editor's "New module" row: the template, runtime, project
+    /// files flag, and the name.
     new_module_template: glossa_engine::module_dev::Template,
+    new_module_runtime: glossa_engine::module_dev::TemplateRuntime,
+    new_module_project_files: bool,
+    /// Code editors detected once per Options session (never scanned per frame).
+    detected_editors: Option<Vec<glossa_platform::shell::EditorInfo>>,
     /// The module whose removal waits for a second click.
     remove_ask: Option<String>,
     new_module_name: String,
@@ -520,6 +525,9 @@ pub fn open(app: &mut GlossaApp) {
             assets_check: None,
             assets_note: None,
             new_module_template: glossa_engine::module_dev::Template::Translator,
+            new_module_runtime: glossa_engine::module_dev::TemplateRuntime::Js,
+            new_module_project_files: true,
+            detected_editors: None,
             remove_ask: None,
             new_module_name: String::new(),
             module_list: None,
@@ -2916,12 +2924,15 @@ fn ocr(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 .psm
                 .map(|n| psm.iter().find(|(m, _)| *m == n).map_or(n.to_string(), |(_, l)| l.clone()))
                 .unwrap_or(default.clone());
-            egui::ComboBox::from_id_salt("tesseract-psm").width(CONTROL_W).selected_text(shown).show_ui(ui, |ui| {
-                ui.selectable_value(&mut t.psm, None, &default);
-                for (n, label) in &psm {
-                    ui.selectable_value(&mut t.psm, Some(*n), label);
-                }
-            });
+            crate::dropdown::ComboBox::from_id_salt("tesseract-psm").width(CONTROL_W).selected_text(shown).show_ui(
+                ui,
+                |ui| {
+                    ui.selectable_value(&mut t.psm, None, &default);
+                    for (n, label) in &psm {
+                        ui.selectable_value(&mut t.psm, Some(*n), label);
+                    }
+                },
+            );
         });
         let oem: Vec<(u8, String)> =
             [0u8, 1, 2].into_iter().map(|n| (n, app.t(&format!("options.ocr.oem_{n}")))).collect();
@@ -2930,12 +2941,15 @@ fn ocr(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 .oem
                 .map(|n| oem.iter().find(|(m, _)| *m == n).map_or(n.to_string(), |(_, l)| l.clone()))
                 .unwrap_or(default.clone());
-            egui::ComboBox::from_id_salt("tesseract-oem").width(CONTROL_W).selected_text(shown).show_ui(ui, |ui| {
-                ui.selectable_value(&mut t.oem, None, &default);
-                for (n, label) in &oem {
-                    ui.selectable_value(&mut t.oem, Some(*n), label);
-                }
-            });
+            crate::dropdown::ComboBox::from_id_salt("tesseract-oem").width(CONTROL_W).selected_text(shown).show_ui(
+                ui,
+                |ui| {
+                    ui.selectable_value(&mut t.oem, None, &default);
+                    for (n, label) in &oem {
+                        ui.selectable_value(&mut t.oem, Some(*n), label);
+                    }
+                },
+            );
         });
         row(ui, &app.t("options.ocr.tesseract_extra"), |ui| {
             ui.add(
@@ -3048,7 +3062,9 @@ fn modules(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 let _ = crate::app::open_with_system(&user_dir.to_string_lossy());
             }
             let mut picked = None;
-            ui.menu_button(app.t("options.modules.install"), |ui| {
+            let install_btn =
+                ui.button(app.t("options.modules.install")).on_hover_text(app.t("options.modules.install_tip"));
+            crate::dropdown::menu(ui, &install_btn, |ui| {
                 if ui.button(app.t("options.modules.install_file")).clicked() {
                     picked = rfd::FileDialog::new()
                         .add_filter(app.t("options.modules.archive_filter"), &["zip", "potext"])
@@ -3059,9 +3075,7 @@ fn modules(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                     picked = rfd::FileDialog::new().pick_folder();
                     ui.close();
                 }
-            })
-            .response
-            .on_hover_text(app.t("options.modules.install_tip"));
+            });
             if let Some(path) = picked {
                 install(app, path);
             }
@@ -3256,11 +3270,33 @@ fn trust_lines(
 /// and edit the copy, which replaces the original by id).
 fn module_editor_group(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     use crate::module_editor::Target;
-    use glossa_engine::module_dev::{ModuleSource, Template};
+    use glossa_engine::module_dev::{ModuleSource, NewModuleOptions, Template, TemplateRuntime};
     let look = app.look.clone();
+    let editors = st.detected_editors.get_or_insert_with(glossa_platform::shell::detect_editors).clone();
     let mut target = None;
+    let mut open_in_ext: Option<std::path::PathBuf> = None;
+    let preferred_editor = st.draft.modules.editor.clone();
     group(ui, &look, &app.t("options.modules.editor"), |ui| {
         ui.label(RichText::new(app.t("options.modules.editor_hint")).small().color(look.weak_text()));
+        let auto_label = app.t("options.modules.editor_auto");
+        let shown_editor = if st.draft.modules.editor.trim().is_empty() {
+            auto_label.clone()
+        } else if let Some(info) = crate::module_editor::pick_editor(&editors, &st.draft.modules.editor) {
+            info.name.to_owned()
+        } else {
+            st.draft.modules.editor.clone()
+        };
+        row(ui, &app.t("options.modules.code_editor"), |ui| {
+            crate::dropdown::ComboBox::from_id_salt("module-external-editor")
+                .width(CONTROL_W)
+                .selected_text(shown_editor)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut st.draft.modules.editor, String::new(), &auto_label);
+                    for info in &editors {
+                        ui.selectable_value(&mut st.draft.modules.editor, info.id.to_owned(), info.name);
+                    }
+                });
+        });
         ui.horizontal_wrapped(|ui| {
             ui.label(app.t("options.modules.new"));
             let name_of = |t: Template| app.t(&format!("options.modules.template.{}", t.name()));
@@ -3273,21 +3309,60 @@ fn module_editor_group(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsS
                         }
                     }
                 });
+            ui.label(app.t("options.modules.runtime"));
+            let runtime_name = |r: TemplateRuntime| match r {
+                TemplateRuntime::Js => app.t("options.modules.runtime_js"),
+                TemplateRuntime::Python => app.t("options.modules.runtime_python"),
+            };
+            crate::dropdown::ComboBox::from_id_salt("new-module-runtime")
+                .selected_text(runtime_name(st.new_module_runtime))
+                .show_ui(ui, |ui| {
+                    for r in TemplateRuntime::ALL {
+                        if ui.selectable_label(st.new_module_runtime == r, runtime_name(r)).clicked() {
+                            st.new_module_runtime = r;
+                        }
+                    }
+                });
             ui.add(
                 egui::TextEdit::singleline(&mut st.new_module_name)
                     .hint_text(app.t("options.modules.new_name"))
                     .desired_width(180.0),
             );
+            let build_opts = |name: String| NewModuleOptions {
+                template: st.new_module_template,
+                runtime: st.new_module_runtime,
+                name,
+                id: None,
+                description: None,
+                project_files: st.new_module_project_files,
+            };
             if ui.button(app.t("options.modules.create")).clicked() {
                 let name = if st.new_module_name.trim().is_empty() {
                     name_of(st.new_module_template)
                 } else {
                     st.new_module_name.trim().to_owned()
                 };
-                target = Some(Target::New(st.new_module_template, name));
+                target = Some(Target::New(build_opts(name)));
                 st.new_module_name.clear();
             }
+            if ui.button(app.t("options.modules.create_and_open")).clicked() {
+                let name = if st.new_module_name.trim().is_empty() {
+                    name_of(st.new_module_template)
+                } else {
+                    st.new_module_name.trim().to_owned()
+                };
+                match app.engine.new_module_with(build_opts(name)) {
+                    Ok(dir) => {
+                        st.new_module_name.clear();
+                        st.module_list = None;
+                        st.trust = None;
+                        open_in_ext = Some(dir);
+                    }
+                    Err(e) => st.message = Some((app.describe(&e), true)),
+                }
+            }
         });
+        ui.checkbox(&mut st.new_module_project_files, app.t("options.modules.project_files"));
         ui.add_space(4.0);
         egui::ScrollArea::vertical().id_salt("module-editor-list").max_height(220.0).show(ui, |ui| {
             for m in st.module_list.get_or_insert_with(|| app.engine.module_sources()).clone() {
@@ -3349,11 +3424,24 @@ fn module_editor_group(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsS
                                 _ => Target::Copy(m.id.clone()),
                             });
                         }
+                        if let Some(dir) = m.source.dir() {
+                            let open_label = match crate::module_editor::pick_editor(&editors, &st.draft.modules.editor)
+                            {
+                                Some(info) => app.locale.fmt("options.modules.open_in_editor", info.name),
+                                None => app.t("options.modules.open_in_editor_generic"),
+                            };
+                            if ui.small_button(open_label).clicked() {
+                                open_in_ext = Some(dir.to_path_buf());
+                            }
+                        }
                     });
                 });
             }
         });
     });
+    if let Some(dir) = open_in_ext {
+        crate::module_editor::open_dir_in_editor(app, &preferred_editor, &dir);
+    }
     if let Some(t) = target {
         crate::module_editor::open(app, t);
     }

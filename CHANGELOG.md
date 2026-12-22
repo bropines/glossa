@@ -11,6 +11,21 @@ the notes of its GitHub release.
 
 - Basics → Notifications can silence notices for empty selections, clipboard
   or screen captures and matching languages.
+- Module creation now supports JavaScript and Python templates, standalone
+  project scaffolding (`README.md`, `AGENTS.md`, `jsconfig.json`,
+  `glossa.d.ts`, `pyproject.toml`, `.vscode/tasks.json`), `glossa-cli module
+  new`, opening modules directly in installed code editors (`[modules]
+  editor`), and automatic reload when edited externally.
+
+### Changed
+
+- Unified background, backdrop blur, border and corner-radius styling across
+  all popups, detached dropdowns, menus, notices, the OCR toolbar, the
+  in-place bar, the floating mouse icon and the shortcut picker.
+- Reduced peak memory and per-frame UI work: language list fonts load lazily
+  only for visible rows, `lang_combo` is virtualised and cached, Options
+  caches draft themes and appearance styles, and redundant fills, clones and
+  idle polls were removed.
 
 ### Fixed
 
