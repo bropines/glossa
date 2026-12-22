@@ -257,6 +257,17 @@ pub struct OptionsState {
     /// The Presets tab of the Services page is showing, and its state.
     presets_tab: bool,
     pub presets: crate::presets::PresetsPage,
+    /// Cached theme and derived `Look` for the draft appearance, so the
+    /// Appearance page does not re-read theme files from disk or ask the OS
+    /// for the system accent colour every frame.
+    draft_look: Option<DraftLookCache>,
+}
+
+struct DraftLookCache {
+    theme_name: String,
+    theme: glossa_core::Theme,
+    appearance: glossa_core::config::Appearance,
+    look: crate::style::Look,
 }
 
 impl OptionsState {
@@ -265,6 +276,37 @@ impl OptionsState {
         self.module_list = None;
         self.trust = None;
         self.remove_ask = None;
+    }
+
+    /// The draft theme and derived `Look`, cached until the effective theme
+    /// name or draft appearance changes.
+    fn draft_theme_and_look(&mut self, app: &GlossaApp) -> (glossa_core::Theme, crate::style::Look) {
+        let system_dark = app.engine.system_dark();
+        let theme_name = self.draft.appearance.effective_theme(system_dark);
+        match self.draft_look.as_mut() {
+            Some(c) if c.theme_name == theme_name && c.appearance == self.draft.appearance => {}
+            Some(c) => {
+                if c.theme_name != theme_name {
+                    c.theme_name.clear();
+                    c.theme_name.push_str(theme_name);
+                    c.theme = app.engine.theme(theme_name);
+                }
+                c.appearance = self.draft.appearance.clone();
+                c.look = crate::style::Look::new(c.theme.clone(), &self.draft);
+            }
+            None => {
+                let theme = app.engine.theme(theme_name);
+                let look = crate::style::Look::new(theme.clone(), &self.draft);
+                self.draft_look = Some(DraftLookCache {
+                    theme_name: theme_name.to_owned(),
+                    theme,
+                    appearance: self.draft.appearance.clone(),
+                    look,
+                });
+            }
+        }
+        let c = self.draft_look.as_ref().expect("just populated");
+        (c.theme.clone(), c.look.clone())
     }
 }
 
@@ -486,6 +528,7 @@ pub fn open(app: &mut GlossaApp) {
             fonts: FontList::default(),
             presets_tab: false,
             presets: Default::default(),
+            draft_look: None,
         });
     }
     app.ctx.request_repaint();
@@ -685,8 +728,8 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) -> bool {
                     ui.label(RichText::new(app.t(g.key())).small().strong().color(look.weak_text()));
                     for p in Page::ALL.into_iter().filter(|p| p.group() == g && p.shown()) {
                         let chosen = st.page == p && st.search.query.trim().is_empty();
-                        let name = app.t(p.key());
-                        if nav_row(ui, &look, p, &name, chosen).on_hover_text(name).clicked() {
+                        let name = app.locale.get(p.key());
+                        if nav_row(ui, &look, p, name, chosen).on_hover_text(name).clicked() {
                             st.page = p;
                             st.search = Default::default();
                         }
@@ -718,8 +761,11 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) -> bool {
         }
         let preview = st.page == Page::Appearance && !st.hide_preview;
         let sticky = ui.available_height() > 385.0;
-        if preview && sticky {
-            appearance_preview(app, ui, &st.draft);
+        let preview_look = preview.then(|| st.draft_theme_and_look(app).1);
+        if sticky {
+            if let Some(pl) = preview_look.as_ref() {
+                appearance_preview(app, ui, &st.draft, pl);
+            }
         }
         let mut scroll = egui::ScrollArea::vertical().id_salt(("opt-page", st.page as u8)).auto_shrink([false, false]);
         if let Some(title) = target {
@@ -728,8 +774,10 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) -> bool {
         }
         scroll.show(ui, |ui| {
             ui.set_width(ui.available_width() - SCROLL_GUTTER);
-            if preview && !sticky {
-                appearance_preview(app, ui, &st.draft);
+            if !sticky {
+                if let Some(pl) = preview_look.as_ref() {
+                    appearance_preview(app, ui, &st.draft, pl);
+                }
             }
             match st.page {
                 Page::Basics => basics(app, ui, st),
@@ -817,10 +865,7 @@ fn theme_picker(app: &GlossaApp, ui: &mut egui::Ui, salt: &str, value: &mut Stri
 }
 
 /// How the draft will look, above the appearance settings.
-fn appearance_preview(app: &GlossaApp, ui: &mut egui::Ui, draft: &Config) {
-    let system_dark = app.engine.system_dark();
-    let theme = app.engine.theme(draft.appearance.effective_theme(system_dark));
-    let preview = crate::style::Look::new(theme, draft);
+fn appearance_preview(app: &GlossaApp, ui: &mut egui::Ui, draft: &Config, preview: &crate::style::Look) {
     let to = crate::langs::name(draft.general.first_language);
     let from = crate::langs::name(draft.general.second_language);
     let labels = crate::preview::Labels {
@@ -834,7 +879,7 @@ fn appearance_preview(app: &GlossaApp, ui: &mut egui::Ui, draft: &Config) {
         translate: app.t("main.translate"),
     };
     let height = (ui.available_height() * 0.34).clamp(164.0, 220.0);
-    crate::preview::show(ui, &preview, draft, height, &labels);
+    crate::preview::show(ui, preview, draft, height, &labels);
     ui.add_space(6.0);
 }
 
@@ -2129,6 +2174,8 @@ fn languages(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
 
 fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     let look = app.look.clone();
+    let (theme, draft_look) = st.draft_theme_and_look(app);
+    let mut clear_draft_look = false;
     let d = &mut st.draft;
     // The pinned preview is painted before the controls. Refresh it once
     // even if the last input was a click and the pointer stays still.
@@ -2185,9 +2232,11 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
                 };
                 let _ = crate::app::open_with_system(&path.to_string_lossy());
                 app.engine.refresh_catalogs();
+                clear_draft_look = true;
             }
             if ui.button(app.t("options.appearance.reload_themes")).clicked() {
                 app.engine.refresh_catalogs();
+                clear_draft_look = true;
             }
         });
     });
@@ -2227,7 +2276,6 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
             });
         }
     });
-    let theme = app.engine.theme(d.appearance.effective_theme(app.engine.system_dark()));
     let p = &mut d.appearance.popup;
     group(ui, &look, &app.t("options.appearance.popup_group"), |ui| {
         ui.checkbox(&mut p.auto_size, app.t("options.appearance.auto_size"));
@@ -2360,9 +2408,11 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
         ui.label(RichText::new(app.t("options.appearance.unload_hint")).small().color(look.weak_text()));
     });
     group(ui, &look, &app.t("options.extra.reader"), |ui| {
-        let draft_look = crate::style::Look::new(theme, &st.draft);
         crate::settings_extra::reader(app, ui, &draft_look, &mut st.draft.appearance.reader);
     });
+    if clear_draft_look {
+        st.draft_look = None;
+    }
     if before != st.draft.appearance {
         ui.ctx().request_repaint();
     }
@@ -3408,11 +3458,15 @@ fn api(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
 pub(crate) fn permissions(app: &mut GlossaApp, ui: &mut egui::Ui) {
     use glossa_platform::permissions::{self as perm, Permission, Status};
     let look = app.look.clone();
+    let statuses: Vec<(Permission, bool)> =
+        Permission::all().iter().map(|&p| (p, perm::status(p) == Status::Granted)).collect();
     // Grants happen in System Settings, outside this window: look again now
-    // and then.
-    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    // and then while any permission is still missing.
+    if statuses.iter().any(|&(_, granted)| !granted) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    }
     ui.label(RichText::new(app.t("options.permissions.intro")).color(look.weak_text()));
-    for &p in Permission::all() {
+    for (p, granted) in statuses {
         let (name, why) = match p {
             Permission::Accessibility => ("options.permissions.accessibility", "options.permissions.accessibility_why"),
             Permission::ScreenRecording => ("options.permissions.screen", "options.permissions.screen_why"),
@@ -3421,7 +3475,6 @@ pub(crate) fn permissions(app: &mut GlossaApp, ui: &mut egui::Ui) {
         group(ui, &look, &app.t(name), |ui| {
             ui.label(RichText::new(app.t(why)).color(look.weak_text()));
             ui.horizontal(|ui| {
-                let granted = perm::status(p) == Status::Granted;
                 let (text, colour) = if granted {
                     (app.t("options.permissions.granted"), look.success())
                 } else {

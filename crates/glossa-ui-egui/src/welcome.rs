@@ -785,11 +785,15 @@ fn choice_card(
 fn permissions(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette) {
     use glossa_platform::permissions::{self as perm, Permission, Status};
     page_header(ui, pal, Icon::Gear, &app.t("options.permissions"), Some(&app.t("options.permissions.intro")));
+    let statuses: Vec<(Permission, bool)> =
+        Permission::all().iter().map(|&p| (p, perm::status(p) == Status::Granted)).collect();
     // Grants happen in System Settings, outside this window: look again now
-    // and then.
-    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    // and then while any permission is still missing.
+    if statuses.iter().any(|&(_, granted)| !granted) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    }
     let look = app.look.clone();
-    for &p in Permission::all() {
+    for (p, granted) in statuses {
         let (icon, name, why) = match p {
             Permission::Accessibility => {
                 (Icon::Replace, "options.permissions.accessibility", "options.permissions.accessibility_why")
@@ -801,7 +805,6 @@ fn permissions(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette) {
                 (Icon::Keyboard, "options.permissions.input", "options.permissions.input_why")
             }
         };
-        let granted = perm::status(p) == Status::Granted;
         card(ui, pal, |ui| {
             ui.horizontal(|ui| {
                 badge(ui, pal, icon, 36.0);

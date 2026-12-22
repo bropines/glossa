@@ -22,6 +22,10 @@ pub struct DictState {
     /// The lookup history as it was before "Clear history", and when it was
     /// cleared: the clear can be undone for [`UNDO_FOR`].
     cleared: Option<(Vec<String>, std::time::Instant)>,
+    /// Cached copy of the recent lookup history (up to 100 entries) so it is
+    /// not cloned from the engine on every frame.
+    history: Vec<String>,
+    history_dirty: bool,
     pub busy: bool,
     pub service: Option<String>,
     pub from: LangId,
@@ -44,6 +48,8 @@ pub fn open(app: &mut GlossaApp, word: Option<String>) {
         error: None,
         no_results: None,
         cleared: None,
+        history: Vec::new(),
+        history_dirty: true,
         busy: false,
         service: Some(app.cfg.services.dictionary_active.clone()).filter(|s| !s.is_empty()),
         from,
@@ -51,6 +57,7 @@ pub fn open(app: &mut GlossaApp, word: Option<String>) {
         focus: true,
     });
     st.focus = true;
+    st.history_dirty = true;
     if let Some(w) = word.map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()) {
         st.query = w;
         lookup(app, &mut st);
@@ -68,6 +75,7 @@ fn lookup(app: &mut GlossaApp, st: &mut DictState) {
     st.busy = true;
     st.error = None;
     st.no_results = None;
+    st.history_dirty = true;
     st.job = app.engine.dictionary_async(Slot::Dictionary, q, LangPair::new(st.from, st.to), st.service.clone());
 }
 
@@ -84,6 +92,7 @@ impl DictState {
         }
         self.busy = false;
         self.no_results = None;
+        self.history_dirty = true;
         match result {
             Ok(a) => {
                 self.article = Some(a);
@@ -187,6 +196,8 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut DictState) {
                     // box for a few seconds: a menu has no room to ask.
                     let words = app.engine.dictionary_history();
                     app.engine.clear_dictionary_history();
+                    st.history.clear();
+                    st.history_dirty = false;
                     if !words.is_empty() {
                         st.cleared = Some((words, std::time::Instant::now()));
                     }
@@ -205,6 +216,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut DictState) {
                     if ui.button(app.t("edit.undo")).clicked() {
                         if let Some((words, _)) = st.cleared.take() {
                             app.engine.restore_dictionary_history(words);
+                            st.history_dirty = true;
                         }
                     }
                 });
@@ -216,14 +228,19 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut DictState) {
         }
         ui.add_space(4.0);
     });
+    let providers = app.engine.providers(Capabilities::DICTIONARY);
     if app.cfg.dictionary.show_services_pane {
+        if st.history_dirty {
+            st.history = app.engine.dictionary_history().into_iter().take(100).collect();
+            st.history_dirty = false;
+        }
         egui::Panel::left("dict-left").default_size(200.0).resizable(true).show(ui, |ui| {
             ui.label(RichText::new(app.t("options.services.dictionaries")).small().color(look.weak_text()));
-            let providers = app.engine.providers(Capabilities::DICTIONARY);
-            let shown: Vec<_> =
-                providers.iter().filter(|p| p.enabled || st.service.as_deref() == Some(&p.info.id)).cloned().collect();
-            for p in &shown {
+            for p in &providers {
                 let sel = st.service.as_deref() == Some(&p.info.id);
+                if !(p.enabled || sel) {
+                    continue;
+                }
                 ui.horizontal(|ui| {
                     crate::widgets::service_badge(ui, &p.info.id, &p.info.name, 16.0);
                     if ui.selectable_label(sel, &p.info.name).clicked() {
@@ -236,30 +253,29 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut DictState) {
             }
             ui.separator();
             ui.label(RichText::new(app.t("history.title")).small().color(look.weak_text()));
+            let mut picked = None;
             egui::ScrollArea::vertical().id_salt("dict-history").show(ui, |ui| {
-                for w in app.engine.dictionary_history().into_iter().take(100) {
-                    if ui.selectable_label(w == st.query, &w).clicked() {
-                        st.query = w;
-                        lookup(app, st);
+                for w in &st.history {
+                    if ui.selectable_label(w == &st.query, w).clicked() {
+                        picked = Some(w.clone());
                     }
                 }
             });
+            if let Some(w) = picked {
+                st.query = w;
+                lookup(app, st);
+            }
         });
     }
     // What "try the next dictionary" would ask, should the lookup have failed.
     let mut fix = None;
-    let dictionaries: Vec<(String, String)> = app
-        .engine
-        .providers(Capabilities::DICTIONARY)
-        .into_iter()
-        .filter(|p| p.enabled)
-        .map(|p| (p.info.id.clone(), p.info.name.clone()))
-        .collect();
+    let dictionaries: Vec<(&str, &str)> =
+        providers.iter().filter(|p| p.enabled).map(|p| (p.info.id.as_str(), p.info.name.as_str())).collect();
     let asked = st.service.clone().unwrap_or_default();
-    let ids: Vec<String> = dictionaries.iter().map(|(id, _)| id.clone()).collect();
+    let ids: Vec<String> = dictionaries.iter().map(|(id, _)| (*id).to_owned()).collect();
     let next = crate::errors::next_service(&ids, &asked).map(str::to_owned);
     let next_name =
-        next.as_ref().and_then(|n| dictionaries.iter().find(|(id, _)| id == n)).map(|(_, name)| name.clone());
+        next.as_deref().and_then(|n| dictionaries.iter().find(|(id, _)| *id == n)).map(|(_, name)| (*name).to_owned());
     let article_panel = egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().id_salt("article").show(ui, |ui| {
             ui.set_width(ui.available_width());
