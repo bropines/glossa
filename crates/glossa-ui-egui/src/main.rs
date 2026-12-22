@@ -954,6 +954,11 @@ fn collect_wake_events(shell: &mut Shell, events: &std::sync::mpsc::Receiver<glo
 /// worse in commit (~340 MB) — which is why OpenGL is the default, and why the
 /// GUI unloads entirely while it sits in the tray.
 ///
+/// On Windows, `Renderer::Gpu` defaults to DX12 and prefers an integrated GPU
+/// so dual-GPU laptops do not load Vulkan/GL drivers or wake the discrete card.
+/// `Renderer::Software` disables dithering and low-latency presenting to avoid
+/// extra per-pixel and frame-pacing work during CPU rasterisation.
+///
 /// `transparent` (a backdrop or window transparency is on) matters to wgpu
 /// on Windows: a swapchain made for the window's HWND, which Vulkan and
 /// wgpu's DX12 default both use, is opaque, so DWM can show nothing behind
@@ -978,11 +983,36 @@ fn choose_renderer(options: &mut eframe::NativeOptions, configured: glossa_core:
         Renderer::Gpu => {
             options.renderer = eframe::Renderer::Wgpu;
             if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+                if cfg!(windows) {
+                    // Default to DX12 on Windows and prefer the integrated GPU so
+                    // dual-GPU laptops avoid loading extra backends or waking a
+                    // discrete card (which adds hundreds of MB of private memory).
+                    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+                    setup.power_preference = wgpu::PowerPreference::LowPower;
+                    setup.native_adapter_selector = Some(std::sync::Arc::new(
+                        |adapters: &[wgpu::Adapter], _surface: Option<&wgpu::Surface<'_>>| {
+                            let pick = |t: wgpu::DeviceType| adapters.iter().find(|a| a.get_info().device_type == t);
+                            pick(wgpu::DeviceType::IntegratedGpu)
+                                .or_else(|| pick(wgpu::DeviceType::DiscreteGpu))
+                                .or_else(|| pick(wgpu::DeviceType::Cpu))
+                                .or(adapters.first())
+                                .cloned()
+                                .ok_or_else(|| "no graphics adapter".to_owned())
+                        },
+                    ));
+                }
                 composited(setup);
             }
         }
         _ => {
             options.renderer = eframe::Renderer::Wgpu;
+            // Skip dithering and low-latency queuing under software rasterisation
+            // to cut per-pixel fragment work and frame-pacing churn on the CPU.
+            options.dithering = false;
+            options.wgpu_options.surface = egui_wgpu::SurfaceConfig {
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: Some(2),
+            };
             let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
             if cfg!(windows) {
                 // Enumerating adapters through DXGI does not load the GPU's

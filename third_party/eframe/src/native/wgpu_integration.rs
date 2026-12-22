@@ -93,6 +93,10 @@ pub struct SharedState {
 
     /// Passed on to each [`egui_winit::State`]. See [`NativeOptions::clipboard_shortcuts`].
     clipboard_shortcuts: bool,
+
+    /// Glossa patch: cached from the wgpu adapter info so mouse-motion repaints
+    /// can be throttled on software rasterisers (e.g. Microsoft WARP).
+    is_cpu_adapter: bool,
 }
 
 pub type Viewports = egui::OrderedViewportIdMap<Viewport>;
@@ -336,6 +340,11 @@ impl<'app> WgpuWinitApp<'app> {
         }
 
         let wgpu_render_state = painter.render_state();
+        // Glossa patch: detect software/CPU adapters once (e.g. Microsoft WARP)
+        // so mouse-move repaints can be throttled.
+        let is_cpu_adapter = wgpu_render_state
+            .as_ref()
+            .is_some_and(|rs| rs.adapter.get_info().device_type == egui_wgpu::wgpu::DeviceType::Cpu);
 
         let integration = EpiIntegration::new(
             egui_ctx.clone(),
@@ -436,6 +445,7 @@ impl<'app> WgpuWinitApp<'app> {
             focused_viewport: Some(ViewportId::ROOT),
             resized_viewport: None,
             clipboard_shortcuts: self.native_options.clipboard_shortcuts,
+            is_cpu_adapter,
         }));
 
         {
@@ -579,6 +589,7 @@ impl WinitApp for WgpuWinitApp<'_> {
             // We don't require that viewport to have focus, since another viewport may have stolen it
             // (e.g. on Wayland, where focus-stealing prevention can refuse `ViewportCommand::Focus`).
             let mut shared = running.shared.borrow_mut();
+            let is_cpu_adapter = shared.is_cpu_adapter;
             let focused_viewport = shared.focused_viewport;
             let viewports = &mut shared.viewports;
             if let Some(window_id) = focused_viewport
@@ -590,6 +601,14 @@ impl WinitApp for WgpuWinitApp<'_> {
                         .find_map(|viewport| viewport.on_mouse_motion(delta))
                 })
             {
+                if is_cpu_adapter {
+                    // Glossa patch: throttle mouse-motion repaints on software rasterisers
+                    // (e.g. Microsoft WARP) to ~30 Hz (Issue #92).
+                    return Ok(EventResult::RepaintAt(
+                        window_id,
+                        Instant::now() + core::time::Duration::from_millis(33),
+                    ));
+                }
                 return Ok(EventResult::RepaintNext(window_id));
             }
         }
@@ -1140,6 +1159,16 @@ impl WgpuWinitRunning<'_> {
         } else if event_response.repaint {
             if repaint_asap {
                 EventResult::RepaintNow(window_id)
+            } else if shared.is_cpu_adapter
+                && matches!(event, winit::event::WindowEvent::CursorMoved { .. })
+            {
+                // Glossa patch: throttle mouse-move repaints on software rasterisers
+                // (e.g. Microsoft WARP) to ~30 Hz so moving the cursor does not trigger
+                // a full-window CPU rasterise on every poll (Issue #92).
+                EventResult::RepaintAt(
+                    window_id,
+                    Instant::now() + core::time::Duration::from_millis(33),
+                )
             } else {
                 EventResult::RepaintNext(window_id)
             }

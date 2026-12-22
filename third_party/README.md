@@ -74,3 +74,16 @@ source:
   while Glossa's main window sat behind other windows did not open until
   the app was activated. An occluded window's UI pass now runs; the window
   itself is not painted until it shows again.
+- `src/native/glow_integration.rs`, zero-sample GL config picker: when
+  `native_options.multisampling == 0`, prefer the first glutin config with
+  `num_samples() == 0` instead of blindly taking the first config returned
+  by the driver (falling back to the first config if none reports 0 samples).
+  On Windows, WGL drivers can return a multisampled pixel format first,
+  blurring 2D text (Issue #92).
+- `src/native/wgpu_integration.rs`, software rasteriser mouse throttling:
+  cache whether the selected wgpu adapter is `wgpu::DeviceType::Cpu` (e.g.
+  Microsoft WARP) and throttle `WindowEvent::CursorMoved` and
+  `DeviceEvent::MouseMotion` repaints to ~30 Hz via `EventResult::RepaintAt`
+  instead of `RepaintNext`, avoiding a full-window CPU rasterise on every
+  mouse poll while leaving clicks, keys, wheel, and resize immediate
+  (Issue #92).
