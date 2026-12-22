@@ -44,7 +44,7 @@ pub fn show(app: &mut GlossaApp, ui: &mut egui::Ui) {
     }
 
     // Files dropped on the window: text files are read, images are OCRed.
-    let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+    let dropped = ctx.input(|i| if i.raw.dropped_files.is_empty() { Vec::new() } else { i.raw.dropped_files.clone() });
     for f in dropped {
         let path = f.path().to_owned();
         if !path.as_os_str().is_empty() {
@@ -53,54 +53,52 @@ pub fn show(app: &mut GlossaApp, ui: &mut egui::Ui) {
     }
 
     crate::chrome::frame(ui, &look, custom, &crate::chrome::Caption::new("Glossa"));
-    let frame =
-        egui::Frame::new().fill(look.window_back()).inner_margin(egui::Margin::same(if custom { 1 } else { 6 }));
+    let margin = if custom { egui::Margin::symmetric(9, 7) } else { egui::Margin::symmetric(14, 12) };
+    let mut frame = egui::Frame::new().inner_margin(margin);
+    if app.transparent_root() {
+        frame = frame.fill(look.window_back());
+    }
     egui::CentralPanel::no_frame().frame(frame).show(ui, |ui| {
-        let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6));
-        inner.show(ui, |ui| {
-            if app.cfg.general.show_top_pane {
-                top_pane(app, ui);
-            }
-            banners(app, ui);
-            // The service strip is a bottom panel: it always gets its room,
-            // whatever the theme's sizes, and the panes share the rest.
-            if app.cfg.general.show_services_pane && app.cfg.general.results_layout == ResultsLayout::Tabs {
-                egui::Panel::bottom("main-service-strip").frame(egui::Frame::NONE).show(ui, |ui| {
-                    ui.add_space(6.0);
-                    service_strip(app, ui);
-                });
-            }
-            let spacing = ui.spacing().item_spacing.y;
-            let middle_h = if app.cfg.general.show_middle_pane {
-                ui.spacing().interact_size.y.max(26.0) + 8.0 + 2.0 * spacing
-            } else {
-                6.0 + 2.0 * spacing
-            };
-            let avail = ui.available_height() - middle_h - 4.0;
-            let back_pane =
-                app.cfg.general.back_translation && app.main.outcome.as_ref().is_some_and(|o| o.back.is_some());
-            let split = app.cfg.general.show_middle_pane;
-            let top_h = if split { (avail * 0.48).max(60.0) } else { (avail * 0.5).max(60.0) };
-            let bottom_h = (avail - top_h).max(60.0);
-
-            source_pane(app, ui, top_h);
-            if app.cfg.general.show_middle_pane {
-                middle_bar(app, ui);
-            } else {
+        if app.cfg.general.show_top_pane {
+            top_pane(app, ui);
+        }
+        banners(app, ui);
+        // The service strip is a bottom panel: it always gets its room,
+        // whatever the theme's sizes, and the panes share the rest.
+        if app.cfg.general.show_services_pane && app.cfg.general.results_layout == ResultsLayout::Tabs {
+            egui::Panel::bottom("main-service-strip").frame(egui::Frame::NONE).show(ui, |ui| {
                 ui.add_space(6.0);
+                service_strip(app, ui);
+            });
+        }
+        let spacing = ui.spacing().item_spacing.y;
+        let middle_h = if app.cfg.general.show_middle_pane {
+            ui.spacing().interact_size.y.max(26.0) + 8.0 + 2.0 * spacing
+        } else {
+            6.0 + 2.0 * spacing
+        };
+        let avail = ui.available_height() - middle_h - 4.0;
+        let back_pane = app.cfg.general.back_translation && app.main.outcome.as_ref().is_some_and(|o| o.back.is_some());
+        let split = app.cfg.general.show_middle_pane;
+        let top_h = if split { (avail * 0.48).max(60.0) } else { (avail * 0.5).max(60.0) };
+        let bottom_h = (avail - top_h).max(60.0);
+
+        source_pane(app, ui, top_h);
+        if app.cfg.general.show_middle_pane {
+            middle_bar(app, ui);
+        } else {
+            ui.add_space(6.0);
+        }
+        if app.cfg.general.results_layout == ResultsLayout::Stacked {
+            stacked_results(app, ui, bottom_h);
+        } else {
+            let (main_h, back_h) = if back_pane { (bottom_h * 0.62, bottom_h * 0.38 - 6.0) } else { (bottom_h, 0.0) };
+            result_pane(app, ui, main_h);
+            if back_pane {
+                ui.add_space(6.0);
+                back_translation_pane(app, ui, back_h);
             }
-            if app.cfg.general.results_layout == ResultsLayout::Stacked {
-                stacked_results(app, ui, bottom_h);
-            } else {
-                let (main_h, back_h) =
-                    if back_pane { (bottom_h * 0.62, bottom_h * 0.38 - 6.0) } else { (bottom_h, 0.0) };
-                result_pane(app, ui, main_h);
-                if back_pane {
-                    ui.add_space(6.0);
-                    back_translation_pane(app, ui, back_h);
-                }
-            }
-        });
+        }
     });
     crate::toast::draw(app, &ctx);
 }
@@ -383,10 +381,25 @@ fn main_menu(app: &mut GlossaApp, ui: &mut egui::Ui) {
 /// Where the Help item leads: the documentation.
 const HELP_URL: &str = "https://github.com/bropines/glossa/tree/main/docs";
 
+/// Ensure fonts cover `text`, skipping the scan when the text hash matches
+/// the last value ensured for `id`.
+fn ensure_fonts_cached(fonts: &mut crate::fonts::Fonts, ctx: &egui::Context, id: &'static str, text: &str) {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.len().hash(&mut hasher);
+    text.hash(&mut hasher);
+    let hash = hasher.finish();
+    let key = egui::Id::unique(("fonts-ensured", id));
+    if ctx.data(|d| d.get_temp::<u64>(key)) != Some(hash) {
+        fonts.ensure(ctx, text);
+        ctx.data_mut(|d| d.insert_temp(key, hash));
+    }
+}
+
 fn source_pane(app: &mut GlossaApp, ui: &mut egui::Ui, height: f32) {
     let look = app.look.clone();
     let font = look.text_font();
-    app.fonts.ensure(&app.ctx, &app.main.source);
+    ensure_fonts_cached(&mut app.fonts, &app.ctx, "source", &app.main.source);
     let inner_h = height - 2.0 * PANE_MARGIN as f32;
     let shown = pane_frame(&look).show(ui, |ui| {
         ui.set_min_size(vec2(ui.available_width(), inner_h));
@@ -561,7 +574,6 @@ fn middle_bar(app: &mut GlossaApp, ui: &mut egui::Ui) {
         let combos = |translate: f32| ((avail - icon_w - translate - 3.0 * gap - 1.0) / 2.0).floor();
         let compact = combos(translate_w) < 120.0;
         let combo_w = combos(if compact { icon_w } else { translate_w }).max(60.0);
-        let disabled = app.cfg.languages.disabled.clone();
         let pair = app.cfg.general.pair;
         let auto = app.t("main.auto_detect");
         let detected = app.main.outcome.as_ref().map(|o| o.pair.from).filter(|l| l.is_language());
@@ -576,7 +588,7 @@ fn middle_bar(app: &mut GlossaApp, ui: &mut egui::Ui) {
             true,
             &from_label,
             &app.t("lang.search"),
-            &disabled,
+            &app.cfg.languages.disabled,
             combo_w,
         ) {
             app.set_pair(LangPair::new(l, pair.to));
@@ -597,9 +609,16 @@ fn middle_bar(app: &mut GlossaApp, ui: &mut egui::Ui) {
             (LangId::AUTO, Some(t)) => app.locale.fmt("main.auto_detect_as", &crate::langs::name(t)),
             _ => auto.clone(),
         };
-        if let Some(l) =
-            crate::widgets::lang_combo(ui, "to", pair.to, true, &to_label, &app.t("lang.search"), &disabled, combo_w)
-        {
+        if let Some(l) = crate::widgets::lang_combo(
+            ui,
+            "to",
+            pair.to,
+            true,
+            &to_label,
+            &app.t("lang.search"),
+            &app.cfg.languages.disabled,
+            combo_w,
+        ) {
             app.set_pair(LangPair::new(app.cfg.general.pair.from, l));
             retranslate(app);
         }
@@ -638,9 +657,9 @@ fn result_pane(app: &mut GlossaApp, ui: &mut egui::Ui, height: f32) {
         ui.set_max_height(inner_h);
         let rect = ui.max_rect();
         egui::ScrollArea::vertical().id_salt("result").stick_to_bottom(app.main.busy).show(ui, |ui| {
-            if let Some(partial) = app.main.partial.clone().filter(|_| app.main.busy) {
+            if let Some(partial) = app.main.partial.as_deref().filter(|_| app.main.busy) {
                 // A streaming service is still writing.
-                let rtl = glossa_core::text::guessed_direction(&partial).is_rtl();
+                let rtl = glossa_core::text::guessed_direction(partial).is_rtl();
                 let text = RichText::new(partial).font(look.text_font()).color(c(look.theme.edit.normal.text));
                 crate::bidi::label(ui, text, rtl);
             } else if app.main.outcome.is_none() && !app.has_translator() {
@@ -650,9 +669,9 @@ fn result_pane(app: &mut GlossaApp, ui: &mut egui::Ui, height: f32) {
             } else if let Some(err) = app.main.error.clone() {
                 failure(app, ui, &err);
             } else if let Some(o) = app.main.outcome.clone() {
-                let text = o.translation.text.clone();
-                app.fonts.ensure(&app.ctx, &text);
-                let rtl = o.pair.to.is_rtl() || glossa_core::text::guessed_direction(&text).is_rtl();
+                let text = o.translation.text.as_str();
+                ensure_fonts_cached(&mut app.fonts, &app.ctx, "result", text);
+                let rtl = o.pair.to.is_rtl() || glossa_core::text::guessed_direction(text).is_rtl();
                 {
                     // Read-only, but selectable with a cursor of its own, so
                     // part of it can be copied from the menu as well as
@@ -664,7 +683,7 @@ fn result_pane(app: &mut GlossaApp, ui: &mut egui::Ui, height: f32) {
                     let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
                         crate::bidi::editor_layout(ui, buf.as_str(), &layout_font, color, wrap_width, halign)
                     };
-                    let mut shown = text.as_str();
+                    let mut shown = text;
                     let r = ui.add(
                         egui::TextEdit::multiline(&mut shown)
                             .id_salt("translation")
@@ -678,7 +697,7 @@ fn result_pane(app: &mut GlossaApp, ui: &mut egui::Ui, height: f32) {
                             .desired_rows(1),
                     );
                     crate::text_menu::keep_selection(ui.ctx(), &r);
-                    crate::dropdown::context_menu(ui, &r, |ui| translation_menu(app, ui, r.id, &text, o.pair.to));
+                    crate::dropdown::context_menu(ui, &r, |ui| translation_menu(app, ui, r.id, text, o.pair.to));
                 }
                 // The rest of the result follows the text zoom too.
                 let body = ui.style().text_styles.get(&egui::TextStyle::Body).map_or(14.0, |f| f.size);

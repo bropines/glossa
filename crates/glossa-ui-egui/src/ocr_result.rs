@@ -443,15 +443,20 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut ResultWindow) -> bool {
     }
 
     let margin = if crate::chrome::custom(&app.cfg) { 12 } else { 10 };
-    egui::Panel::bottom("ocr-result-actions")
-        .frame(egui::Frame::NONE.fill(look.window_back()).inner_margin(egui::Margin::symmetric(margin - 4, 6)))
-        .show_separator_line(true)
-        .show(ui, |ui| {
-            if let Some(c) = action_bar(app, ui, st) {
-                command = Some(c);
-            }
-        });
-    let frame = egui::Frame::new().fill(look.window_back()).inner_margin(egui::Margin::symmetric(margin, 10));
+    let transparent = app.transparent_root();
+    let mut bottom_frame = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(margin - 4, 6));
+    if transparent {
+        bottom_frame = bottom_frame.fill(look.window_back());
+    }
+    egui::Panel::bottom("ocr-result-actions").frame(bottom_frame).show_separator_line(true).show(ui, |ui| {
+        if let Some(c) = action_bar(app, ui, st) {
+            command = Some(c);
+        }
+    });
+    let mut frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(margin, 10));
+    if transparent {
+        frame = frame.fill(look.window_back());
+    }
     egui::CentralPanel::no_frame().frame(frame).show(ui, |ui| {
         picture(app, ui, st);
         ui.add_space(8.0);

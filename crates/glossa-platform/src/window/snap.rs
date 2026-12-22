@@ -50,21 +50,23 @@ fn with<R>(f: impl FnOnce(&mut HashMap<isize, Snap>) -> R) -> R {
 pub fn snap_layouts(title: &str, button: Option<(i32, i32, i32, i32)>) -> Option<MaximizeButton> {
     let hwnd = window_of(title)?;
     let rect = button.map(|(x, y, w, h)| RECT { left: x, top: y, right: x + w, bottom: y + h });
-    let installed = with(|m| {
+    let (installed, state) = with(|m| {
         let new = !m.contains_key(&hwnd);
-        m.entry(hwnd).or_default().button = rect;
-        new
+        let s = m.entry(hwnd).or_default();
+        s.button = rect;
+        (new, MaximizeButton { hovered: s.hovered, pressed: s.pressed })
     });
     if installed {
         // SAFETY: a live window of this thread (found by title just now);
-        // the subclass is removed again on WM_NCDESTROY.
+        // the subclass is removed again on WM_NCDESTROY. The lock is dropped
+        // before calling into Win32 in case a message is dispatched inline.
         let ok = unsafe { SetWindowSubclass(HWND(hwnd as *mut _), Some(subclass), SUBCLASS_ID, 0) };
         if !ok.as_bool() {
             with(|m| m.remove(&hwnd));
             return None;
         }
     }
-    with(|m| m.get(&hwnd).map(|s| MaximizeButton { hovered: s.hovered, pressed: s.pressed }))
+    Some(state)
 }
 
 fn window_of(title: &str) -> Option<isize> {

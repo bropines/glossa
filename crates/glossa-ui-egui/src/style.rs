@@ -274,8 +274,8 @@ impl Look {
         // then drew with egui's defaults. Both get the theme, and the choice
         // is pinned to the theme's own darkness.
         ctx.set_theme(if t.dark { egui::Theme::Dark } else { egui::Theme::Light });
-        ctx.all_styles_mut(|s| s.visuals = v.clone());
         ctx.all_styles_mut(|s| {
+            s.visuals = v.clone();
             let sp = t.metrics.spacing.clamp(0.0, 24.0);
             let pad = t.metrics.padding.clamp(0.0, 24.0);
             s.spacing.item_spacing = egui::vec2(sp, sp * 0.75);

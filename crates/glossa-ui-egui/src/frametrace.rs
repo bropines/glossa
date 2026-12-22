@@ -11,10 +11,19 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const FLUSH_EVERY_FRAMES: u32 = 32;
+const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
+
+struct Sink {
+    writer: BufWriter<File>,
+    frames_since_flush: u32,
+    last_flush: Instant,
+}
 
 struct Trace {
-    out: Mutex<BufWriter<File>>,
+    out: Mutex<Sink>,
     start: Instant,
     /// Each window's previous frame start, in ms since `start`.
     last: Mutex<std::collections::HashMap<&'static str, f64>>,
@@ -41,7 +50,12 @@ pub fn init(cache: &std::path::Path) {
             out,
             "start_ms,window,since_last_ms,ui_ms,wheel_events,wheel_dy,wheel_kinds,wheel_dx,smooth_dx,smooth_dy"
         );
-        Some(Trace { out: Mutex::new(out), start: Instant::now(), last: Mutex::new(Default::default()) })
+        let now = Instant::now();
+        Some(Trace {
+            out: Mutex::new(Sink { writer: out, frames_since_flush: 0, last_flush: now }),
+            start: now,
+            last: Mutex::new(Default::default()),
+        })
     });
 }
 
@@ -101,11 +115,17 @@ impl Drop for Frame {
         let (n, dy, kinds, dx, smooth) = &self.wheel;
         let mut out = t.out.lock().unwrap_or_else(|e| e.into_inner());
         let _ = writeln!(
-            out,
+            out.writer,
             "{start_ms:.2},{},{since:.2},{ui_ms:.2},{n},{dy:.1},{kinds},{dx:.1},{:.1},{:.1}",
             self.window, smooth.x, smooth.y
         );
-        // A trace is read while the program runs: keep the file current.
-        let _ = out.flush();
+        // A trace is read while the program runs, so keep it reasonably
+        // current without paying for a synchronous flush on every frame.
+        out.frames_since_flush += 1;
+        if out.frames_since_flush >= FLUSH_EVERY_FRAMES || out.last_flush.elapsed() >= FLUSH_INTERVAL {
+            let _ = out.writer.flush();
+            out.frames_since_flush = 0;
+            out.last_flush = Instant::now();
+        }
     }
 }

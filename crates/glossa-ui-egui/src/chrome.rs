@@ -176,15 +176,13 @@ fn title_bar(ui: &mut Ui, look: &Look, caption: &Caption, maximized: bool) {
             ui.painter().image(texture.id(), icon, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 
             // Caption buttons, right to left.
-            let mut buttons = vec![Button::Close];
-            if caption.maximize {
-                buttons.push(if maximized { Button::Restore } else { Button::Maximize });
-            }
-            if caption.minimize {
-                buttons.push(Button::Minimize);
-            }
+            let buttons = [
+                Some(Button::Close),
+                caption.maximize.then_some(if maximized { Button::Restore } else { Button::Maximize }),
+                caption.minimize.then_some(Button::Minimize),
+            ];
             let mut x = rect.right();
-            for b in &buttons {
+            for b in buttons.into_iter().flatten() {
                 x -= BUTTON_WIDTH;
                 let r = Rect::from_min_size(pos2(x, rect.top()), vec2(BUTTON_WIDTH, TITLE_HEIGHT));
                 if matches!(b, Button::Maximize | Button::Restore) {
@@ -205,11 +203,11 @@ fn title_bar(ui: &mut Ui, look: &Look, caption: &Caption, maximized: bool) {
                         } else {
                             WidgetState::Normal
                         };
-                        paint_caption_button(ui, look, r, *b, active, forced);
+                        paint_caption_button(ui, look, r, b, active, forced);
                         continue;
                     }
                 }
-                if caption_button(ui, look, r, *b, active).clicked() {
+                if caption_button(ui, look, r, b, active).clicked() {
                     ui.ctx().send_viewport_cmd(match b {
                         Button::Close => ViewportCommand::Close,
                         Button::Maximize => ViewportCommand::Maximized(true),
