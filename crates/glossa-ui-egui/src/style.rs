@@ -31,6 +31,12 @@ pub fn from32(c: Color32) -> Color {
     Color::rgba(r, g, b, a)
 }
 
+/// Snap a computed font size to the nearest whole pixel so glyphs stay
+/// crisp at 100% scaling.
+fn snap_font_size(size: f32) -> f32 {
+    size.round()
+}
+
 /// The resolved look, cheap to clone into viewports.
 #[derive(Clone)]
 pub struct Look {
@@ -186,6 +192,10 @@ impl Look {
         let win_radius = CornerRadius::same(t.metrics.window_radius.round().clamp(0.0, 20.0) as u8);
 
         v.override_text_color = Some(c(t.window.text));
+        // Sub-pixel binning renders each glyph at up to four fractional x
+        // offsets, which blurs text and multiplies glyph atlas memory at 1x
+        // scaling.
+        v.text_options.subpixel_binning = ctx.pixels_per_point() > 1.25;
         v.panel_fill = c(t.window.back);
         v.window_fill = self.overlay_back;
         v.window_stroke = Stroke::new(t.metrics.border_width, c(t.window.border));
@@ -274,11 +284,16 @@ impl Look {
             s.spacing.menu_margin = Margin::same(4);
             s.spacing.interact_size.y = (t.fonts.size * 2.0).max(22.0);
             s.interaction.tooltip_delay = 0.35;
-            s.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(t.fonts.size * 1.33));
-            s.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(t.fonts.size * 1.33));
-            s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(t.fonts.size * 1.1));
-            s.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(t.fonts.size * 1.8));
-            s.text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(t.fonts.size * 1.25));
+            s.text_styles
+                .insert(egui::TextStyle::Body, egui::FontId::proportional(snap_font_size(t.fonts.size * 1.33)));
+            s.text_styles
+                .insert(egui::TextStyle::Button, egui::FontId::proportional(snap_font_size(t.fonts.size * 1.33)));
+            s.text_styles
+                .insert(egui::TextStyle::Small, egui::FontId::proportional(snap_font_size(t.fonts.size * 1.1)));
+            s.text_styles
+                .insert(egui::TextStyle::Heading, egui::FontId::proportional(snap_font_size(t.fonts.size * 1.8)));
+            s.text_styles
+                .insert(egui::TextStyle::Monospace, egui::FontId::monospace(snap_font_size(t.fonts.size * 1.25)));
             if t.metrics.control_height > 0.0 {
                 s.spacing.interact_size.y = t.metrics.control_height.clamp(16.0, 64.0);
             }
@@ -308,13 +323,13 @@ impl Look {
     /// The font for the text areas: the source and translation panes, the
     /// popup's text, the OCR result. Follows the text zoom.
     pub fn text_font(&self) -> egui::FontId {
-        egui::FontId::proportional(self.text_size * 1.33 * self.text_scale)
+        egui::FontId::proportional(snap_font_size(self.text_size * 1.33 * self.text_scale))
     }
 
     /// The text areas' font at its set size, without the zoom: for fields
     /// that sit among the controls (the dictionary's query box).
     pub fn field_font(&self) -> egui::FontId {
-        egui::FontId::proportional(self.text_size * 1.33)
+        egui::FontId::proportional(snap_font_size(self.text_size * 1.33))
     }
 }
 
@@ -380,8 +395,8 @@ fn fluent_spacing(s: &mut egui::Style, t: &Theme) {
         ..egui::style::ScrollStyle::floating()
     };
     // The type ramp: caption 12, body 14, subtitle 20 (for a 14 px body).
-    s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(body * 12.0 / 14.0));
-    s.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(body * 20.0 / 14.0));
+    s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(snap_font_size(body * 12.0 / 14.0)));
+    s.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(snap_font_size(body * 20.0 / 14.0)));
 }
 
 /// AppKit's conventions (Apple's Human Interface Guidelines) on top of the
@@ -437,8 +452,8 @@ fn mac_spacing(s: &mut egui::Style, t: &Theme) {
         ..egui::style::ScrollStyle::floating()
     };
     // The type ramp at a 13 pt body: small 11, title 17.
-    s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(body * 11.0 / 13.0));
-    s.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(body * 17.0 / 13.0));
+    s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(snap_font_size(body * 11.0 / 13.0)));
+    s.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(snap_font_size(body * 17.0 / 13.0)));
 }
 
 #[cfg(test)]
@@ -516,5 +531,13 @@ mod tests {
         cfg.appearance.custom_frame = false;
         let own = Look::new(theme, &cfg);
         assert_eq!(own.popup_back, Color32::WHITE);
+    }
+
+    #[test]
+    fn font_sizes_snap_to_whole_pixels() {
+        assert_eq!(snap_font_size(10.5 * 1.33), 14.0);
+        assert_eq!(snap_font_size(10.5 * 1.1), 12.0);
+        assert_eq!(snap_font_size(10.5 * 1.8), 19.0);
+        assert_eq!(snap_font_size(10.5 * 1.25), 13.0);
     }
 }

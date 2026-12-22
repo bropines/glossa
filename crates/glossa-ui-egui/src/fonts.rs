@@ -14,7 +14,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+use egui::epaint::text::{FontInsert, FontPriority, HintingTarget, InsertFontFamily, SmoothHinting};
 use egui::{FontData, FontFamily};
 
 /// A writing system, as far as choosing a font goes. Scripts one system
@@ -390,6 +390,14 @@ impl Fonts {
             Ok(bytes) => {
                 let mut data = FontData::from_owned(bytes);
                 data.index = index;
+                // epaint defaults to symmetric_rendering and preserve_linear_metrics,
+                // which widen stems and disable horizontal grid-fitting on
+                // TrueType-hinted fonts, making text look blurry at 100% scaling.
+                data.tweak.hinting_target = HintingTarget::Smooth(SmoothHinting {
+                    light: false,
+                    symmetric_rendering: false,
+                    preserve_linear_metrics: false,
+                });
                 ctx.add_font(FontInsert::new(
                     name,
                     data,

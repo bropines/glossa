@@ -1395,9 +1395,22 @@ impl GlutinWindowContext {
                     event_loop,
                     config_template_builder.clone(),
                     |mut config_iterator| {
-                        let config = config_iterator.next().expect(
+                        let first = config_iterator.next().expect(
                             "failed to find a matching configuration for creating glutin config",
                         );
+                        // Glossa patch: when multisampling is disabled, prefer a config with
+                        // zero samples instead of blindly taking the first one. On Windows, WGL
+                        // drivers can return a multisampled pixel format first, which blurs 2D
+                        // text (Issue #92).
+                        let config = if native_options.multisampling == 0
+                            && first.num_samples() != 0
+                        {
+                            config_iterator
+                                .find(|config| config.num_samples() == 0)
+                                .unwrap_or(first)
+                        } else {
+                            first
+                        };
                         log::debug!(
                             "using the first config from config picker closure. config: {config:?}"
                         );
