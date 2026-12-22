@@ -300,7 +300,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
     } else if !menu {
         match focused {
             Some(true) => st.focused = true,
-            Some(false) if st.focused => return false,
+            Some(false) if st.focused && app.launch.screenshot.is_none() => return false,
             _ => {}
         }
     }
