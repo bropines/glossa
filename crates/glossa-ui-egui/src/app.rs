@@ -1300,7 +1300,15 @@ impl eframe::App for GlossaApp {
         // frame kept the program drawing ~10 frames a second for as long as
         // a popup stayed open.
         let child_shown = ctx.input(|i| i.raw.viewports.keys().any(|id| *id != egui::ViewportId::ROOT));
-        if !self.separate_main && !self.main_visible && needs_ui && !child_shown {
+        let root_hidden_needs_ui = if self.separate_main {
+            // On native Wayland the root viewport never presents a buffer, so
+            // even the main window is an immediate child that needs a UI pass
+            // to be created once `main_visible` flips from false to true.
+            self.main_visible || needs_ui
+        } else {
+            !self.main_visible && needs_ui
+        };
+        if root_hidden_needs_ui && !child_shown {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::RequestPaintWhileHidden);
         }
         self.maybe_unload(needs_ui);

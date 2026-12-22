@@ -123,7 +123,16 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     // cover the guide; bring the guide forward once both exist.
     st.frames += 1;
     if st.frames == 3 {
-        crate::chrome::raise(ctx, crate::chrome::viewport(crate::chrome::WELCOME));
+        let id = crate::chrome::viewport(crate::chrome::WELCOME);
+        if app.native_wayland() {
+            // Wayland has no unminimise request; skip `Minimized(false)` to
+            // avoid winit's warning on first run.
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
+            ctx.request_repaint_of(id);
+        } else {
+            crate::chrome::raise(ctx, id);
+        }
     }
     ctx.show_viewport_immediate(crate::chrome::viewport(crate::chrome::WELCOME), builder, |ui, _| {
         if ui.input(|i| i.viewport().close_requested()) {
