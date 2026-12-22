@@ -261,7 +261,7 @@ pub fn show_icon(app: &mut GlossaApp, ctx: &egui::Context) {
         .with_taskbar(false)
         // macOS's OpenGL refuses a translucent window unless the main window
         // was made with an alpha channel; it would not open at all.
-        .with_transparent(cfg!(not(target_os = "macos")) || app.transparent_root())
+        .with_transparent(!glossa_platform::shell::SHELL.transparency_needs_alpha_root || app.transparent_root())
         .with_active(false)
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
         .with_position(icon.pos)

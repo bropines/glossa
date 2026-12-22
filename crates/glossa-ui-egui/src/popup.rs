@@ -313,12 +313,6 @@ fn short_service(name: &str) -> String {
     name.trim_end_matches(" Translator").trim_end_matches(" Translate").to_owned()
 }
 
-/// How round the popup's corners are: as the theme rounds overlays (menus,
-/// flyouts), at least as its buttons.
-fn popup_radius(look: &crate::style::Look) -> f32 {
-    look.theme.metrics.overlay_radius.max(look.theme.metrics.button_radius).clamp(0.0, 12.0)
-}
-
 /// Auto-hide. A press outside closes it instead when that is on
 /// (`mouse::on_press`).
 pub fn tick(app: &mut GlossaApp) {
@@ -412,7 +406,7 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
         }
     }
     app.child_backdrop(POPUP_TITLE, true);
-    let radius = popup_radius(&app.look);
+    let radius = app.look.overlay_radius();
     app.round_child(POPUP_TITLE, radius);
     app.float_child(POPUP_TITLE);
     if close {
@@ -466,21 +460,12 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
     }
     st.hovered = hovered_now;
 
-    let fill = look.popup_fill(&cfg, app.child_blurred(POPUP_TITLE));
+    let blurred = app.child_blurred(POPUP_TITLE);
+    let fill = look.floating_surface_fill(&cfg, blurred);
     let border = if cfg.show_border { look.popup_frame_width.max(0.0) } else { 0.0 };
     // Rounded as the theme rounds overlays where the window's corners can
-    // be see-through: a transparent root with no backdrop (a backdrop fills
-    // the whole rectangle, and on Windows 10 without a transparent root
-    // immediate viewports clear onto an opaque backbuffer, leaving black
-    // triangles outside rounded corners). Where the system rounds the window
-    // itself (macOS), the frame follows its corners whatever the window is
-    // drawn with.
-    let overlay_radius = popup_radius(&look);
-    let radius = if app.child_rounded(POPUP_TITLE) || (app.transparent_root() && !look.popup_backdrop.is_some()) {
-        overlay_radius
-    } else {
-        0.0
-    };
+    // be see-through (see `Look::overlay_radius_for`).
+    let radius = look.overlay_radius_for(app.child_rounded(POPUP_TITLE), app.transparent_root(), blurred);
     let frame = egui::Frame::new()
         .fill(fill)
         .stroke(egui::Stroke::new(border, look.popup_frame))

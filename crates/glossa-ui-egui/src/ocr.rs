@@ -626,10 +626,10 @@ fn toolbar(app: &mut GlossaApp, ui: &mut egui::Ui, sel: Rect, full: Rect) -> Opt
     // Last frame's size, to keep the bar on screen.
     let size = ui.ctx().memory(|m| m.area_rect(id).map(|r| r.size())).unwrap_or(vec2(560.0, 74.0));
     let pos = panel_pos(sel, full, size.x, size.y);
-    let radius = look.theme.metrics.overlay_radius.max(look.theme.metrics.button_radius).max(4.0);
+    let radius = look.overlay_radius();
     egui::Area::new(id).fixed_pos(pos).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style())
-            .fill(look.popup_back)
+            .fill(look.in_window_overlay_fill())
             .stroke(egui::Stroke::new(look.popup_frame_width.max(1.0), look.popup_frame))
             .corner_radius(radius)
             .inner_margin(egui::Margin::same(6))

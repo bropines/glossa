@@ -135,15 +135,11 @@ pub fn draw(app: &mut GlossaApp, ctx: &egui::Context) {
         .with_inner_size(size);
     // A translucent notice over the source text is unreadable without blur.
     let blurred = app.child_blurred(TITLE);
-    let fill = if blurred { look.popup_fill(&app.cfg.appearance.popup, true) } else { look.popup_back.to_opaque() };
+    let fill = look.floating_surface_fill(&app.cfg.appearance.popup, blurred);
     let mut dismissed = false;
     let (preview, error, busy) = (n.preview.clone(), n.error, n.busy);
-    let overlay_radius = look.theme.metrics.overlay_radius.max(look.theme.metrics.button_radius).clamp(4.0, 12.0);
-    // On Windows 10 without a transparent root, immediate viewports clear onto
-    // an opaque backbuffer, so rounded corners would leave black triangles;
-    // round only when the OS rounds the window or the backbuffer is transparent
-    // with no square backdrop behind it.
-    let radius = if app.child_rounded(TITLE) || (app.transparent_root() && !blurred) { overlay_radius } else { 0.0 };
+    let overlay_radius = look.overlay_radius();
+    let radius = look.overlay_radius_for(app.child_rounded(TITLE), app.transparent_root(), blurred);
     ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(TITLE), builder, |ui, _| {
         let frame = egui::Frame::new()
             .fill(fill)

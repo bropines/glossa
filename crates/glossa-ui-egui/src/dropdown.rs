@@ -60,6 +60,10 @@ struct State {
     /// The system rounds that window's corners (macOS, [`round_window`]):
     /// the frame drawn in it is rounded the same so its border follows.
     rounded: bool,
+    /// Whether the backdrop has been applied to this list's window once.
+    backdrop_tried: bool,
+    /// Whether the OS actually applied a blur material to this list's window.
+    blurred: bool,
     /// Frames in a row the window has not had the size asked for.
     resizing: u8,
     /// Opened for a window that does not keep the keyboard focus (the
@@ -425,6 +429,7 @@ fn show_window<R>(
     // Several windows of this process may have a list open; each window
     // needs a title of its own so it can be found by it.
     let title = format!("Glossa list {:016x}", id.value());
+    let info = crate::style::overlay_backdrop_info(ctx);
     let builder = egui::ViewportBuilder::default()
         .with_title(title.clone())
         .with_decorations(false)
@@ -435,6 +440,13 @@ fn show_window<R>(
         .with_visible(st.shown)
         .with_position(pos)
         .with_inner_size(size);
+    let builder = if let Some(info) =
+        info.filter(|i| i.backdrop != glossa_core::config::Backdrop::None && i.transparent_root)
+    {
+        builder.with_transparent(!glossa_platform::shell::SHELL.transparency_needs_alpha_root || info.transparent_root)
+    } else {
+        builder
+    };
     let viewport = egui::ViewportId::from_hash_of(id.with("viewport"));
 
     // What the user types goes to the window that has the focus, which is
@@ -460,6 +472,7 @@ fn show_window<R>(
     let (mut add, mut forwarded) = (Some(add), Some(forwarded));
     let seed = st.shown && !st.seeded;
     let rounded = st.rounded;
+    let blurred = st.blurred;
     let mut seeded = false;
     ctx.show_viewport_immediate(viewport, builder, |ui, _class| {
         focused = ui.input(|i| i.focused);
@@ -476,7 +489,7 @@ fn show_window<R>(
         actual = ui.input(|i| i.viewport().inner_rect.map(|r| r.size()));
         let Some(add) = add.take() else { return };
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            let (r, content, closing) = body(ui, id, true, rounded, size.x - 2.0 * EDGE, room, settling, add);
+            let (r, content, closing) = body(ui, id, true, rounded, blurred, size.x - 2.0 * EDGE, room, settling, add);
             result = Some(r);
             measured = Some(content);
             close_now |= closing;
@@ -525,6 +538,9 @@ fn show_window<R>(
         (style.visuals.window_stroke.color, style.visuals.menu_corner_radius.nw as f32)
     };
     keep_from_activating(st, &title, (border.r(), border.g(), border.b()));
+    if let Some(info) = info {
+        apply_backdrop(st, &title, info);
+    }
     round_window(st, &title, radius);
     (result, close_now, focused)
 }
@@ -577,6 +593,24 @@ fn keep_from_activating(st: &mut State, title: &str, border: (u8, u8, u8)) {
 #[cfg(not(windows))]
 fn keep_from_activating(_: &mut State, _: &str, _: (u8, u8, u8)) {}
 
+/// Apply the overlay backdrop material once per list window creation, if
+/// the theme asks for one and the root window allows translucency.
+fn apply_backdrop(st: &mut State, title: &str, info: crate::style::OverlayBackdropInfo) {
+    if st.backdrop_tried || info.backdrop == glossa_core::config::Backdrop::None || !info.transparent_root {
+        return;
+    }
+    if st.hwnd.is_none() {
+        st.hwnd = window::own_window_by_title(title);
+    }
+    let Some(hwnd) = st.hwnd else { return };
+    st.backdrop_tried = true;
+    let opts = glossa_platform::backdrop::Options { dark: info.dark, unfocused: true, tint: info.tint };
+    match glossa_platform::backdrop::apply_hwnd_with(hwnd, info.backdrop, opts) {
+        Ok(applied) => st.blurred = applied.blurs(),
+        Err(e) => tracing::debug!("dropdown backdrop: {e}"),
+    }
+}
+
 /// Round the list window's corners as the theme rounds menus, where the
 /// system does not (macOS; `window::round_corners` does nothing elsewhere,
 /// and Windows 11 rounds it in `keep_from_activating`).
@@ -619,7 +653,7 @@ fn show_area<R>(
         // list that grows after it opened (fonts listed by a worker) would
         // stay as short as its first frame: let it have its full height.
         ui.set_max_height(max_height + 2.0 * EDGE);
-        out = Some(body(ui, id, false, false, width.max(1.0), max_height, settling, add));
+        out = Some(body(ui, id, false, false, false, width.max(1.0), max_height, settling, add));
     });
     st.area = Some(shown.response.rect);
     if let Some((_, c, _)) = &out {
@@ -644,14 +678,21 @@ fn body<R>(
     id: Id,
     fill_window: bool,
     window_rounded: bool,
+    blurred: bool,
     width: f32,
     max_height: f32,
     settling: bool,
     add: impl FnOnce(&mut Ui, bool) -> R,
 ) -> (R, Vec2, bool) {
     let visuals = ui.visuals().clone();
+    let fill = if fill_window && blurred {
+        let f = visuals.window_fill;
+        egui::Color32::from_rgba_unmultiplied(f.r(), f.g(), f.b(), 210)
+    } else {
+        visuals.window_fill
+    };
     let frame = egui::Frame::new()
-        .fill(visuals.window_fill)
+        .fill(fill)
         .stroke(egui::Stroke::new(1.0, visuals.window_stroke.color))
         .inner_margin(egui::Margin::same(MARGIN))
         // A list filling its own window is square unless the system rounds
@@ -867,7 +908,7 @@ mod tests {
             let mut measured = Vec2::ZERO;
             let mut out = ctx.run_ui(input, |ui| {
                 egui::CentralPanel::no_frame().show(ui, |ui| {
-                    measured = body(ui, Id::unique("list"), true, false, w - 2.0 * EDGE, 400.0, false, items).1;
+                    measured = body(ui, Id::unique("list"), true, false, false, w - 2.0 * EDGE, 400.0, false, items).1;
                 });
             });
             out.textures_delta.clear();
@@ -899,8 +940,18 @@ mod tests {
             let mut measured = Vec2::ZERO;
             let mut out = ctx.run_ui(input, |ui| {
                 egui::CentralPanel::no_frame().show(ui, |ui| {
-                    measured =
-                        body(ui, Id::unique("list"), true, false, asked - 2.0 * EDGE, 400.0, false, search_and_items).1;
+                    measured = body(
+                        ui,
+                        Id::unique("list"),
+                        true,
+                        false,
+                        false,
+                        asked - 2.0 * EDGE,
+                        400.0,
+                        false,
+                        search_and_items,
+                    )
+                    .1;
                 });
             });
             out.textures_delta.clear();

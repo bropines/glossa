@@ -50,7 +50,7 @@ pub(crate) fn show(
     let ctx = ui.ctx();
     let area = ctx.content_rect().size();
     let width = (area.x - 56.0).clamp(280.0, UNIT * (COLS + 2.0 * CASE));
-    let frame = egui::Frame::popup(ui.style()).fill(app.look.window_back().to_opaque()).inner_margin(14);
+    let frame = egui::Frame::popup(ui.style()).fill(app.look.in_window_overlay_fill()).inner_margin(14);
     let mut result = None;
     let mut cancel = false;
     let modal = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
@@ -85,7 +85,7 @@ pub(crate) fn show(
             ui.add(egui::Label::new(RichText::new(&preview).strong().color(app.look.accent())).truncate())
                 .on_hover_text(preview);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                egui::ComboBox::from_id_salt(id.with("extra"))
+                crate::dropdown::ComboBox::from_id_salt(id.with("extra"))
                     .selected_text(app.t("options.hotkeys.more_keys"))
                     .height(180.0)
                     .show_ui(ui, |ui| {

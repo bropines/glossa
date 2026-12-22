@@ -65,6 +65,25 @@ pub struct Look {
     pub overlay_back: Color32,
 }
 
+/// Backdrop state shared with detached overlay surfaces (dropdowns, menus)
+/// that read it from egui's temp data during painting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverlayBackdropInfo {
+    pub backdrop: Backdrop,
+    pub dark: bool,
+    pub tint: u8,
+    pub transparent_root: bool,
+}
+
+fn overlay_backdrop_id() -> egui::Id {
+    egui::Id::unique("glossa-overlay-backdrop")
+}
+
+/// Read the overlay backdrop state last stored by [`Look::apply`].
+pub fn overlay_backdrop_info(ctx: &egui::Context) -> Option<OverlayBackdropInfo> {
+    ctx.data(|d| d.get_temp::<OverlayBackdropInfo>(overlay_backdrop_id()))
+}
+
 /// Whether window backdrops can show at all: on Windows with any renderer
 /// (wgpu presents through DirectComposition when one is wanted; see
 /// `choose_renderer` in `main.rs`), on macOS with OpenGL (wgpu's Metal layer
@@ -184,6 +203,41 @@ impl Look {
         c(self.theme.window.border)
     }
 
+    /// Corner radius for overlays, popups and dropdown menus.
+    pub fn overlay_radius(&self) -> f32 {
+        let r = if self.theme.metrics.overlay_radius > 0.0 {
+            self.theme.metrics.overlay_radius
+        } else {
+            self.theme.metrics.button_radius
+        };
+        r.clamp(0.0, 12.0)
+    }
+
+    /// Corner radius to draw for a floating overlay window given the OS's
+    /// rounding, root transparency and whether a blur backdrop is active.
+    pub fn overlay_radius_for(&self, rounded_by_os: bool, has_transparent_root: bool, blurred: bool) -> f32 {
+        if rounded_by_os || (has_transparent_root && !blurred) {
+            self.overlay_radius()
+        } else {
+            0.0
+        }
+    }
+
+    /// Fill for a floating surface (popup or detached dropdown): translucent
+    /// when a blur backdrop is active, opaque otherwise.
+    pub fn floating_surface_fill(&self, cfg: &glossa_core::config::PopupConfig, blurred: bool) -> Color32 {
+        if blurred {
+            self.popup_fill(cfg, blurred)
+        } else {
+            self.popup_back.to_opaque()
+        }
+    }
+
+    /// Fill for overlays drawn inside an existing window.
+    pub fn in_window_overlay_fill(&self) -> Color32 {
+        self.overlay_back
+    }
+
     /// Apply to an egui context: visuals, spacing, rounding.
     pub fn apply(&self, ctx: &egui::Context, ui_scale: f32) {
         let t = &self.theme;
@@ -197,14 +251,10 @@ impl Look {
         // scaling.
         v.text_options.subpixel_binning = ctx.pixels_per_point() > 1.25;
         v.panel_fill = c(t.window.back);
-        v.window_fill = self.overlay_back;
+        v.window_fill = self.in_window_overlay_fill();
         v.window_stroke = Stroke::new(t.metrics.border_width, c(t.window.border));
         v.window_corner_radius = win_radius;
-        v.menu_corner_radius = if t.metrics.overlay_radius > 0.0 {
-            CornerRadius::same(t.metrics.overlay_radius.round().clamp(0.0, 20.0) as u8)
-        } else {
-            radius
-        };
+        v.menu_corner_radius = CornerRadius::same(self.overlay_radius().round() as u8);
         v.extreme_bg_color = c(t.edit.normal.back);
         v.text_edit_bg_color = Some(c(t.edit.normal.back));
         v.faint_bg_color = self.control_fill(t.window.client_back);
@@ -311,6 +361,15 @@ impl Look {
             s.spacing.scroll.kinetic.rubber_band = false;
         });
         ctx.set_zoom_factor(ui_scale.clamp(0.5, 3.0));
+        let info = OverlayBackdropInfo {
+            backdrop: if self.popup_backdrop != Backdrop::None { self.popup_backdrop } else { self.window_backdrop },
+            dark: t.dark,
+            tint: (self.popup_opacity * 100.0).round() as u8,
+            transparent_root: self.window_backdrop != Backdrop::None
+                || self.popup_backdrop != Backdrop::None
+                || self.window_alpha < 1.0,
+        };
+        ctx.data_mut(|d| d.insert_temp(overlay_backdrop_id(), info));
     }
 
     /// Apply the theme opacity before shading, just as on the live popup.
@@ -539,5 +598,27 @@ mod tests {
         assert_eq!(snap_font_size(10.5 * 1.1), 12.0);
         assert_eq!(snap_font_size(10.5 * 1.8), 19.0);
         assert_eq!(snap_font_size(10.5 * 1.25), 13.0);
+    }
+
+    #[test]
+    fn overlay_radius_and_floating_surface_fill() {
+        let mut cfg = glossa_core::Config::default();
+        cfg.appearance.custom_frame = false;
+        cfg.appearance.popup.back = Some(Color::rgba(30, 40, 50, 128));
+        let look = Look::new(glossa_core::theme::builtin::fluent_dark(), &cfg);
+        let r = look.overlay_radius();
+        assert!(r > 0.0 && r <= 12.0);
+        // Win10 opaque -> 0.
+        assert_eq!(look.overlay_radius_for(false, false, false), 0.0);
+        // Win10 transparent unblurred -> radius.
+        assert_eq!(look.overlay_radius_for(false, true, false), r);
+        // Win10/11 blurred without OS rounding -> 0.
+        assert_eq!(look.overlay_radius_for(false, true, true), 0.0);
+        assert_eq!(look.overlay_radius_for(false, false, true), 0.0);
+        // macOS / Win11 rounded by OS -> radius even when blurred.
+        assert_eq!(look.overlay_radius_for(true, false, false), r);
+        assert_eq!(look.overlay_radius_for(true, true, true), r);
+        // Unblurred floating surfaces are opaque.
+        assert_eq!(look.floating_surface_fill(&cfg.appearance.popup, false).a(), 255);
     }
 }

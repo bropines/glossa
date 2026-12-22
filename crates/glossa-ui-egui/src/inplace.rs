@@ -304,7 +304,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
         }
         if st.full_screen {
             let r = egui::CornerRadius::same((BAR / 2.0) as u8);
-            let shadow = egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(90) };
+            let shadow = ui.visuals().popup_shadow;
             p.add(shadow.as_shape(bar, r));
             p.rect(
                 bar,
@@ -314,7 +314,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
                 egui::StrokeKind::Inside,
             );
         } else {
-            p.rect_filled(bar, 0.0, look.popup_back);
+            p.rect_filled(bar, 0.0, look.popup_back.to_opaque());
         }
         let inset = if st.full_screen { vec2(12.0, 2.0) } else { vec2(4.0, 2.0) };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(inset)));
