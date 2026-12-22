@@ -7,6 +7,18 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-22
+
+### Added
+
+- Mouse mode now supports falling back to the configured copy shortcut (`[mouse_mode] fallback_to_copy`, enabled by default, toggleable in Options → Advanced → Mouse mode) when UI Automation reports no selection, helping Electron and browser apps such as Discord and Firefox while still skipping terminals and excluded windows.
+
+### Fixed
+
+- On native Wayland, opening the main window after starting hidden (`startup_action = "minimize_to_tray"`) now requests a UI pass (`RequestPaintWhileHidden`) while no child viewport is shown, so `ShowMain` and second launches open the `glossa-main` window instead of staying stuck in `update_logic_only`.
+- Stopped the welcome guide from sending `ViewportCommand::Minimized(false)` on native Wayland, silencing winit's `Unminimizing is ignored on Wayland.` warning on first run.
+- Prevented `--screenshot inplace` from closing on focus loss before the screenshot is captured.
+
 ## [0.2.2] - 2026-12-22
 
 ### Added
