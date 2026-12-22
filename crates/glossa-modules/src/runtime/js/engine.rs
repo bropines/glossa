@@ -547,9 +547,22 @@ pub fn settle<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>, Stri
             Some(Ok(v)) => return Ok(v),
             Some(Err(e)) => return Err(describe(ctx, e)),
             None => {
-                if !ctx.execute_pending_job() {
-                    // A failing job leaves its exception behind; report the
-                    // time limit if that is what stopped it.
+                if let Err(err) = ctx.drain_jobs() {
+                    // A failing job leaves its exception in the runtime;
+                    // report the time limit or stop reason if that is what
+                    // interrupted it.
+                    if TIMED_OUT.with(Cell::get) {
+                        return Err(time_limit_message());
+                    }
+                    if let Some(stop) = STOPPED.with(Cell::get) {
+                        return Err(stop_message(stop));
+                    }
+                    return match err.into_value(ctx) {
+                        Ok(val) => Err(describe(ctx, ctx.throw(val))),
+                        Err(e) => Err(describe(ctx, e)),
+                    };
+                }
+                if promise.result::<Value>().is_none() {
                     if TIMED_OUT.with(Cell::get) {
                         return Err(time_limit_message());
                     }

@@ -8,9 +8,8 @@
 //!
 //! Labels need the same care as translations: a language list shows every
 //! language's own name, in its own script. A widget asks for the scripts of
-//! the text it is actually showing with [`request_fonts_for`] (or every
-//! language name at once with [`request_language_fonts`]); the app serves the
-//! request at the start of the next frame ([`Fonts::serve_requests`]).
+//! the text it is actually showing with [`request_fonts_for`]; the app serves
+//! the request at the start of the next frame ([`Fonts::serve_requests`]).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
