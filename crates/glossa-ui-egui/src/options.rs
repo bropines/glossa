@@ -246,6 +246,9 @@ pub struct OptionsState {
     new_module_project_files: bool,
     /// Code editors detected once per Options session (never scanned per frame).
     detected_editors: Option<Vec<glossa_platform::shell::EditorInfo>>,
+    /// In-flight update download/install result, when running on Windows or Linux.
+    update_install: Option<std::sync::mpsc::Receiver<Result<UpdateInstallOutcome, String>>>,
+    update_status: Option<(String, bool)>,
     /// The module whose removal waits for a second click.
     remove_ask: Option<String>,
     new_module_name: String,
@@ -528,6 +531,8 @@ pub fn open(app: &mut GlossaApp) {
             new_module_runtime: glossa_engine::module_dev::TemplateRuntime::Js,
             new_module_project_files: true,
             detected_editors: None,
+            update_install: None,
+            update_status: None,
             remove_ask: None,
             new_module_name: String::new(),
             module_list: None,
@@ -3602,15 +3607,64 @@ fn updates(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
         ui.label(RichText::new(app.locale.fmt("options.updates.failed", why)).color(look.error()));
     }
     let newer = state.newer_than(glossa_core::VERSION).cloned();
+    if let Some(rx) = &st.update_install {
+        match rx.try_recv() {
+            Ok(Ok(UpdateInstallOutcome::Opened)) => {
+                st.update_install = None;
+                st.update_status = Some((app.t("options.updates.opened_installer"), false));
+            }
+            Ok(Ok(UpdateInstallOutcome::RestartNeeded)) => {
+                st.update_install = None;
+                st.update_status = Some((app.t("options.updates.ready_restart"), false));
+            }
+            Ok(Err(e)) => {
+                st.update_install = None;
+                st.update_status = Some((app.locale.fmt("options.updates.install_failed", &e), true));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                st.update_install = None;
+                st.update_status = Some((app.locale.fmt("options.updates.install_failed", "worker stopped"), true));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+    let downloading = st.update_install.is_some();
     if let Some(release) = &newer {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(app.locale.fmt("msg.update_available", &release.version)).strong());
+            if glossa_engine::update::can_self_update() {
+                if ui.add_enabled(!downloading, egui::Button::new(app.t("options.updates.install"))).clicked() {
+                    let engine = app.engine.clone();
+                    let rel = release.clone();
+                    let ctx = ui.ctx().clone();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    st.update_status = None;
+                    st.update_install = Some(rx);
+                    std::thread::spawn(move || {
+                        let res = install_update_worker(engine, rel);
+                        let _ = tx.send(res);
+                        ctx.request_repaint();
+                    });
+                }
+            } else if ui.button(app.t("options.updates.download_dmg")).clicked() {
+                app.open_url(&release.resolved_download_url());
+            }
             if ui.button(app.t("options.updates.open_release")).clicked() {
                 app.open_url(&release.url);
             }
         });
+        if downloading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(app.t("options.updates.downloading"));
+            });
+        }
     } else if !checking && state.error.is_none() && state.checked_at > 0 {
         ui.label(RichText::new(app.locale.fmt("msg.up_to_date", "Glossa")).color(look.success()));
+    }
+    if let Some((msg, is_err)) = &st.update_status {
+        let color = if *is_err { look.error() } else { look.success() };
+        ui.label(RichText::new(msg).color(color));
     }
     hint(ui, &look, &last_checked(app, state.checked_at, glossa_core::now_unix()));
     ui.add_space(8.0);
@@ -3622,6 +3676,37 @@ fn updates(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     }
     ui.add_space(4.0);
     hint(ui, &look, &app.t("options.updates.note"));
+}
+
+enum UpdateInstallOutcome {
+    Opened,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    RestartNeeded,
+}
+
+fn install_update_worker(
+    engine: glossa_engine::Engine,
+    release: glossa_engine::Release,
+) -> Result<UpdateInstallOutcome, String> {
+    let dest_dir = engine.paths().cache_dir.join("updates");
+    let file = engine.download_update(&release, &dest_dir).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from) {
+        if let Some(parent) = appimage.parent() {
+            let staged = parent.join(format!(".glossa-update-{}.AppImage", release.version));
+            if std::fs::copy(&file, &staged).is_ok() {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755));
+                if std::fs::rename(&staged, &appimage).is_ok() {
+                    let _ = std::fs::remove_file(&file);
+                    return Ok(UpdateInstallOutcome::RestartNeeded);
+                }
+                let _ = std::fs::remove_file(&staged);
+            }
+        }
+    }
+    glossa_platform::shell::open(&file.to_string_lossy()).map_err(|e| e.to_string())?;
+    Ok(UpdateInstallOutcome::Opened)
 }
 
 /// "Last checked: 3 h ago". Units are abbreviated so the line needs no

@@ -170,6 +170,10 @@ impl PartialOrd for Identifier {
     }
 }
 
+/// Where release binary downloads live; any download URL from GitHub must
+/// start with this prefix.
+pub const RELEASES_DOWNLOAD: &str = "https://github.com/bropines/glossa/releases/download/";
+
 /// A released version newer than the running one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
@@ -177,6 +181,62 @@ pub struct Release {
     pub version: String,
     /// The release's page, for a browser.
     pub url: String,
+    /// Direct download URL for this platform's installer/bundle, when known.
+    #[serde(default)]
+    pub download_url: String,
+}
+
+impl Release {
+    /// Direct asset URL for this platform, or the release page as fallback.
+    pub fn direct_url(&self) -> &str {
+        if !self.download_url.is_empty() {
+            &self.download_url
+        } else if let Some(url) = direct_download_url(&self.version, std::env::consts::OS, std::env::consts::ARCH) {
+            // Callers wanting a computed URL should prefer `resolved_download_url`.
+            let _ = url;
+            &self.url
+        } else {
+            &self.url
+        }
+    }
+
+    /// Direct download URL for the current platform, computed from `version`
+    /// if the cached state did not carry one.
+    pub fn resolved_download_url(&self) -> String {
+        if self.download_url.starts_with(RELEASES_DOWNLOAD) {
+            self.download_url.clone()
+        } else {
+            direct_download_url(&self.version, std::env::consts::OS, std::env::consts::ARCH)
+                .unwrap_or_else(|| self.url.clone())
+        }
+    }
+}
+
+/// The release asset file name for `(os, arch)`.
+pub fn platform_asset_name(version: &str, os: &str, arch: &str) -> Option<String> {
+    let v = version.trim().trim_start_matches('v');
+    match (os, arch) {
+        ("windows", "x86_64") => Some(format!("glossa-{v}-x86_64-windows-setup.exe")),
+        ("windows", "aarch64") => Some(format!("glossa-{v}-arm64-windows-setup.exe")),
+        ("macos", "aarch64") => Some(format!("glossa-{v}-arm64-macos.dmg")),
+        ("macos", "x86_64") => Some(format!("glossa-{v}-x86_64-macos.dmg")),
+        ("linux", "x86_64") => Some(format!("glossa-{v}-x86_64.AppImage")),
+        ("linux", "aarch64") => Some(format!("glossa-{v}-aarch64.AppImage")),
+        _ => None,
+    }
+}
+
+/// Canonical GitHub release download URL for `(os, arch)`.
+pub fn direct_download_url(version: &str, os: &str, arch: &str) -> Option<String> {
+    let v = version.trim().trim_start_matches('v');
+    let name = platform_asset_name(v, os, arch)?;
+    Some(format!("{RELEASES_DOWNLOAD}v{v}/{name}"))
+}
+
+/// Whether this platform supports downloading and launching/applying an update
+/// from inside the app (Windows and Linux; macOS offers a direct `.dmg` link).
+pub fn can_self_update() -> bool {
+    !cfg!(target_os = "macos")
 }
 
 /// What a check found.
@@ -220,6 +280,14 @@ impl UpdateState {
 }
 
 #[derive(Deserialize)]
+struct ApiAsset {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    browser_download_url: String,
+}
+
+#[derive(Deserialize)]
 struct ApiRelease {
     #[serde(default)]
     tag_name: String,
@@ -229,6 +297,8 @@ struct ApiRelease {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
+    #[serde(default)]
+    assets: Vec<ApiAsset>,
 }
 
 /// The newest release in GitHub's list that a program of version `current`
@@ -257,7 +327,19 @@ pub fn newest_release(json: &str, current: &Version) -> Result<Option<Release>> 
         } else {
             format!("{RELEASES_PAGE}/tag/{}", r.tag_name.trim())
         };
-        Release { version: version.to_string(), url }
+        let ver = version.to_string();
+        let wanted = platform_asset_name(&ver, std::env::consts::OS, std::env::consts::ARCH);
+        let download_url = wanted
+            .as_deref()
+            .and_then(|name| {
+                r.assets
+                    .iter()
+                    .find(|a| a.name == name && a.browser_download_url.starts_with(RELEASES_DOWNLOAD))
+                    .map(|a| a.browser_download_url.clone())
+            })
+            .or_else(|| direct_download_url(&ver, std::env::consts::OS, std::env::consts::ARCH))
+            .unwrap_or_default();
+        Release { version: ver, url, download_url }
     }))
 }
 
@@ -310,6 +392,41 @@ impl Engine {
             me.inner.update_busy.store(false, Atomic::SeqCst);
             me.emit(Event::UpdateChecked { automatic, result: result.map_err(Arc::new) });
         });
+    }
+
+    /// Download the platform installer/bundle for `release` into `dest_dir`
+    /// using the engine's HTTP client (so the configured proxy applies).
+    pub fn download_update(&self, release: &Release, dest_dir: &std::path::Path) -> Result<std::path::PathBuf> {
+        let url = release.resolved_download_url();
+        if !url.starts_with(RELEASES_DOWNLOAD) {
+            return Err(Error::BadResponse {
+                provider: PROVIDER.into(),
+                detail: format!("unexpected update URL: {url}"),
+            });
+        }
+        let file_name = url.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("glossa-update");
+        std::fs::create_dir_all(dest_dir)
+            .map_err(|e| Error::Internal(format!("creating {}: {e}", dest_dir.display())))?;
+        let final_path = dest_dir.join(file_name);
+        let tmp_path = dest_dir.join(format!("{file_name}.part"));
+        let http = self.inner.http.read().clone();
+        let req = HttpRequest::get(&url).provider(PROVIDER).timeout(Duration::from_secs(180));
+        let resp = http.send(req)?.error_for_status(PROVIDER)?;
+        if resp.body.is_empty() {
+            return Err(Error::BadResponse { provider: PROVIDER.into(), detail: "downloaded file is empty".into() });
+        }
+        std::fs::write(&tmp_path, &resp.body)
+            .map_err(|e| Error::Internal(format!("writing {}: {e}", tmp_path.display())))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o755));
+        }
+        if let Err(e) = std::fs::rename(&tmp_path, &final_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(Error::Internal(format!("moving {}: {e}", final_path.display())));
+        }
+        Ok(final_path)
     }
 
     /// Note that the user has been told about `version`, so the automatic
@@ -519,7 +636,12 @@ mod tests {
         let found = check(&http, "0.1.0").unwrap();
         assert_eq!(
             found,
-            UpdateStatus::Available(Release { version: "0.2.0".into(), url: format!("{RELEASES_PAGE}/tag/v0.2.0") })
+            UpdateStatus::Available(Release {
+                version: "0.2.0".into(),
+                url: format!("{RELEASES_PAGE}/tag/v0.2.0"),
+                download_url: direct_download_url("0.2.0", std::env::consts::OS, std::env::consts::ARCH)
+                    .unwrap_or_default(),
+            })
         );
         assert_eq!(check(&http, "0.2.0").unwrap(), UpdateStatus::UpToDate);
         let seen = http.requests();
@@ -557,7 +679,11 @@ mod tests {
     fn the_last_check_is_remembered_and_an_installed_version_is_no_longer_news() {
         let (engine, dir) = crate::tests::engine("update-state");
         assert_eq!(engine.update_state(), UpdateState::default());
-        let release = Release { version: "99.0.0".into(), url: format!("{RELEASES_PAGE}/tag/v99.0.0") };
+        let release = Release {
+            version: "99.0.0".into(),
+            url: format!("{RELEASES_PAGE}/tag/v99.0.0"),
+            download_url: String::new(),
+        };
         engine.record_update_check(&Ok(UpdateStatus::Available(release.clone())), 1000);
         engine.record_update_check(&Err(Error::Network("down".into())), 2000);
         engine.mark_update_announced("99.0.0");
@@ -581,5 +707,25 @@ mod tests {
         engine.record_update_check(&Ok(UpdateStatus::UpToDate), 3000);
         let state = engine.update_state();
         assert_eq!((state.available, state.error), (None, None));
+    }
+
+    #[test]
+    fn platform_assets_and_direct_urls_match_release_names() {
+        assert_eq!(
+            platform_asset_name("0.2.1", "windows", "x86_64").as_deref(),
+            Some("glossa-0.2.1-x86_64-windows-setup.exe")
+        );
+        assert_eq!(
+            platform_asset_name("0.2.1", "windows", "aarch64").as_deref(),
+            Some("glossa-0.2.1-arm64-windows-setup.exe")
+        );
+        assert_eq!(platform_asset_name("0.2.1", "macos", "aarch64").as_deref(), Some("glossa-0.2.1-arm64-macos.dmg"));
+        assert_eq!(platform_asset_name("0.2.1", "macos", "x86_64").as_deref(), Some("glossa-0.2.1-x86_64-macos.dmg"));
+        assert_eq!(platform_asset_name("0.2.1", "linux", "x86_64").as_deref(), Some("glossa-0.2.1-x86_64.AppImage"));
+        assert_eq!(platform_asset_name("0.2.1", "linux", "aarch64").as_deref(), Some("glossa-0.2.1-aarch64.AppImage"));
+        assert_eq!(
+            direct_download_url("0.2.1", "macos", "aarch64").as_deref(),
+            Some("https://github.com/bropines/glossa/releases/download/v0.2.1/glossa-0.2.1-arm64-macos.dmg")
+        );
     }
 }
