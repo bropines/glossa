@@ -1,25 +1,27 @@
-# Weekly update proposals: the crates (the workspace and the two module
+# Monthly update proposals: the crates (the workspace and the two module
 # programs with lock files of their own) and the actions the workflows use,
 # which are pinned to commits and so never move by themselves.
 #
-# Minor and patch updates come as one pull request per ecosystem; a major
-# version gets its own, since it usually needs code changes. Security
-# updates are separate from this file and arrive as soon as an advisory is
-# published.
+# Minor and patch updates come as one pull request per ecosystem; major
+# version bumps are ignored here to keep noise down (bump them by hand when
+# needed). Security updates are separate from this file and arrive as soon as
+# an advisory is published.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 2
     commit-message:
       prefix: deps
     groups:
       cargo:
         update-types: [minor, patch]
     ignore:
+      # Major bumps usually require code changes; bump them intentionally.
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
       # third_party/eframe is eframe 0.37.0 with Glossa's fixes; the egui
       # crates move together with it, by hand (third_party/README.md).
       - dependency-name: eframe
@@ -36,20 +38,22 @@ updates:
       - /modules/process/paddle-ocr
       - /modules/process/local-llm
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 2
+      interval: monthly
+    open-pull-requests-limit: 1
     commit-message:
       prefix: deps(modules)
     groups:
       module-programs:
-        patterns: ['*']
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
+    open-pull-requests-limit: 1
     commit-message:
       prefix: ci
     groups:
