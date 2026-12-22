@@ -7,8 +7,9 @@
 //! loads the face for a script the first time that script appears.
 //!
 //! Labels need the same care as translations: a language list shows every
-//! language's own name, in its own script. A widget that is about to show
-//! such names asks with [`request_language_fonts`]; the app serves the
+//! language's own name, in its own script. A widget asks for the scripts of
+//! the text it is actually showing with [`request_fonts_for`] (or every
+//! language name at once with [`request_language_fonts`]); the app serves the
 //! request at the start of the next frame ([`Fonts::serve_requests`]).
 
 use std::collections::HashSet;
@@ -290,17 +291,44 @@ pub struct Fonts {
     base: Option<PathBuf>,
 }
 
-/// Ask for the fonts every language's own name needs (for a language list
-/// about to open). Served by [`Fonts::serve_requests`] in the next frame.
-pub fn request_language_fonts(ctx: &egui::Context) {
-    let id = egui::Id::unique(LANGUAGE_FONTS_REQUEST);
-    if !ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
-        ctx.data_mut(|d| d.insert_temp(id, true));
+/// Ask for the fonts `text` needs (for visible non-ASCII labels). Only
+/// scripts not already requested in this context are queued, so calling
+/// this every frame for visible rows does not allocate or repaint.
+/// Served by [`Fonts::serve_requests`] in the next frame.
+pub fn request_fonts_for(ctx: &egui::Context, text: &str) {
+    if text.is_ascii() {
+        return;
+    }
+    let mut mask = 0u64;
+    for ch in text.chars() {
+        if let Some(s) = Script::of(ch) {
+            mask |= 1u64 << (s as u32);
+        }
+    }
+    if mask == 0 {
+        return;
+    }
+    let seen_id = egui::Id::unique(FONTS_REQUESTED_SCRIPTS);
+    let req_id = egui::Id::unique(FONTS_FOR_REQUEST);
+    let added = ctx.data_mut(|d| {
+        let seen = d.get_temp::<u64>(seen_id).unwrap_or(0);
+        if mask & !seen == 0 {
+            return false;
+        }
+        d.insert_temp(seen_id, seen | mask);
+        let mut queued = d.get_temp::<String>(req_id).unwrap_or_default();
+        queued.push_str(text);
+        d.insert_temp(req_id, queued);
+        true
+    });
+    if added {
         ctx.request_repaint();
     }
 }
 
 const LANGUAGE_FONTS_REQUEST: &str = "glossa-language-fonts-wanted";
+const FONTS_FOR_REQUEST: &str = "glossa-fonts-for-wanted";
+const FONTS_REQUESTED_SCRIPTS: &str = "glossa-fonts-requested-scripts";
 
 /// Every language's own name, the text a language list shows.
 fn language_names() -> String {
@@ -346,6 +374,17 @@ impl Fonts {
         if ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
             ctx.data_mut(|d| d.remove::<bool>(id));
             self.ensure_languages(ctx);
+        }
+        let req_id = egui::Id::unique(FONTS_FOR_REQUEST);
+        let queued = ctx.data_mut(|d| {
+            let q = d.get_temp::<String>(req_id);
+            if q.is_some() {
+                d.remove::<String>(req_id);
+            }
+            q
+        });
+        if let Some(text) = queued {
+            self.ensure(ctx, &text);
         }
     }
 

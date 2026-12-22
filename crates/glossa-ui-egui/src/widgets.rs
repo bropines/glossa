@@ -32,13 +32,29 @@ pub fn service_color(id: &str) -> Color32 {
     rgb.into()
 }
 
+/// Uppercase first alphanumeric character of `name` (or `'?'`), encoded
+/// into a stack buffer to avoid allocating a `String` per badge.
+fn badge_initial<'a>(name: &str, buf: &'a mut [u8; 16]) -> &'a str {
+    let ch = name.chars().find(|c| c.is_alphanumeric()).unwrap_or('?');
+    let mut len = 0;
+    for u in ch.to_uppercase() {
+        let n = u.len_utf8();
+        if len + n > buf.len() {
+            break;
+        }
+        u.encode_utf8(&mut buf[len..]);
+        len += n;
+    }
+    std::str::from_utf8(&buf[..len]).unwrap_or("?")
+}
+
 /// A square badge with the service's initial.
 pub fn service_badge(ui: &mut Ui, id: &str, name: &str, size: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let col = service_color(id);
     ui.painter().rect_filled(rect, size * 0.2, col);
-    let initial =
-        name.trim_start_matches("qt-").chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_uppercase().to_string();
+    let mut buf = [0u8; 16];
+    let initial = badge_initial(name.trim_start_matches("qt-"), &mut buf);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -54,9 +70,7 @@ fn service_tab_min_text(font_size: f32) -> f32 {
     font_size * 2.2
 }
 
-/// One tab of the service strip: badge + name, the name cut with an
-/// ellipsis when narrow and left out when very narrow.
-pub fn service_tab(ui: &mut Ui, look: &Look, id: &str, name: &str, selected: bool, width: f32, tip: &str) -> Response {
+fn service_tab_response(ui: &mut Ui, look: &Look, id: &str, name: &str, selected: bool, width: f32) -> Response {
     let h = look.theme.metrics.service_tab_height.clamp(20.0, 44.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(width.max(h), h), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -88,7 +102,8 @@ pub fn service_tab(ui: &mut Ui, look: &Look, id: &str, name: &str, selected: boo
             if named { rect.min + vec2(5.0, 5.0) } else { egui::pos2(rect.center().x - badge / 2.0, rect.top() + 5.0) };
         let badge_rect = egui::Rect::from_min_size(badge_min, vec2(badge, badge));
         p.rect_filled(badge_rect, badge * 0.2, service_color(id));
-        let initial = name.chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_uppercase().to_string();
+        let mut buf = [0u8; 16];
+        let initial = badge_initial(name, &mut buf);
         p.text(
             badge_rect.center(),
             egui::Align2::CENTER_CENTER,
@@ -104,7 +119,7 @@ pub fn service_tab(ui: &mut Ui, look: &Look, id: &str, name: &str, selected: boo
             ui.painter().galley(egui::pos2(text_left, rect.center().y - galley.size().y / 2.0), galley, c(b.text));
         }
     }
-    resp.on_hover_text(tip)
+    resp
 }
 
 /// One tab of a service strip.
@@ -144,14 +159,21 @@ pub fn service_strip(
     // An AI tab gets the width of its whole name when there is room (up to
     // a third of the strip): cut to its first word, "Google Gemini" would
     // read as "Google" again.
-    let h = look.theme.metrics.service_tab_height.clamp(20.0, 44.0);
-    let font = egui::FontId::proportional(look.theme.fonts.size * 1.25);
-    let ai_w = |name: &str| {
-        let text = ui.fonts_mut(|f| f.layout_no_wrap(name.to_owned(), font.clone(), Color32::WHITE).size().x);
-        (h - 10.0 + text + 18.0).clamp(even, (room / 3.0).max(even))
+    let ai_widths: Vec<f32> = if n_ai > 0 {
+        let h = look.theme.metrics.service_tab_height.clamp(20.0, 44.0);
+        let font = egui::FontId::proportional(look.theme.fonts.size * 1.25);
+        services
+            .iter()
+            .filter(|s| s.ai)
+            .map(|s| {
+                let text = ui.fonts_mut(|f| f.layout_no_wrap(s.name.clone(), font.clone(), Color32::WHITE).size().x);
+                (h - 10.0 + text + 18.0).clamp(even, (room / 3.0).max(even))
+            })
+            .collect()
+    } else {
+        Vec::new()
     };
-    let ai_widths: Vec<f32> = services.iter().filter(|s| s.ai).map(|s| ai_w(&s.name)).collect();
-    let plain_each = if n_plain > 0 {
+    let plain_each = if n_plain > 0 && n_ai > 0 {
         ((room - ai_widths.iter().sum::<f32>()) / n_plain as f32).clamp(24.0, max_each)
     } else {
         even
@@ -160,9 +182,16 @@ pub fn service_strip(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 1.0;
         let mut tab = |ui: &mut Ui, s: &StripService, width: f32| {
-            let tip = if s.ai { ai_tip.replacen("%s", &s.name, 1) } else { s.name.clone() };
             let on = s.id == selected;
-            if service_tab(ui, look, &s.id, &s.name, on, width - 1.0, &tip).clicked() && !on {
+            let mut resp = service_tab_response(ui, look, &s.id, &s.name, on, width - 1.0);
+            if resp.hovered() {
+                resp = if s.ai {
+                    resp.on_hover_text(ai_tip.replacen("%s", &s.name, 1))
+                } else {
+                    resp.on_hover_text(&s.name)
+                };
+            }
+            if resp.clicked() && !on {
                 clicked = Some(s.id.clone());
             }
         };
@@ -204,6 +233,16 @@ pub fn service_strip(
 /// How tall a language list gets before it scrolls, under its search box.
 const LIST_HEIGHT: f32 = 380.0;
 
+struct LangListCache {
+    needle: String,
+    allow_auto: bool,
+    auto_label: String,
+    disabled: Vec<LangId>,
+    items: Vec<(LangId, String)>,
+    widest: f32,
+    font_size: f32,
+}
+
 /// A language picker: a button showing the language, opening a searchable
 /// list (names in the interface language and native names, see
 /// [`crate::langs`]) in a window of its own under the button
@@ -222,13 +261,16 @@ pub fn lang_combo(
     width: f32,
 ) -> Option<LangId> {
     use crate::dropdown;
+    use std::sync::Arc;
     let id = ui.make_persistent_id(("lang-combo", id_salt));
     let search_id = id.with("search");
     let mark_id = id.with("mark");
+    let cache_id = id.with("cache");
     let forget = |ui: &Ui| {
         ui.ctx().data_mut(|d| {
             d.remove::<String>(search_id);
             d.remove::<usize>(mark_id);
+            d.remove::<Arc<LangListCache>>(cache_id);
         })
     };
     let label = if current == LangId::AUTO { auto_label.to_owned() } else { crate::langs::name(current) };
@@ -236,10 +278,6 @@ pub fn lang_combo(
     if button.clicked() {
         dropdown::toggle(ui.ctx(), id);
         forget(ui);
-    }
-    if dropdown::is_open(ui.ctx(), id) {
-        // The list shows every language's own name, in its own script.
-        crate::fonts::request_language_fonts(ui.ctx());
     }
     let mut picked = None;
     dropdown::show(ui, id, button.rect, button.rect.width(), LIST_HEIGHT + 60.0, |ui, settling| {
@@ -254,13 +292,54 @@ pub fn lang_combo(
             r.request_focus();
         }
         let needle = search.trim().to_lowercase();
-        let mut items: Vec<LangId> = Vec::new();
-        if allow_auto && (needle.is_empty() || auto_label.to_lowercase().contains(&needle)) {
-            items.push(LangId::AUTO);
-        }
-        let mut langs: Vec<LangId> = LangId::all().filter(|l| !disabled.contains(l)).collect();
-        crate::langs::sort(&mut langs);
-        items.extend(langs.into_iter().filter(|l| crate::langs::matches(*l, &needle)));
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let cached: Option<Arc<LangListCache>> = ui.ctx().data(|d| d.get_temp(cache_id));
+        let list = match cached {
+            Some(c)
+                if c.needle == needle
+                    && c.allow_auto == allow_auto
+                    && c.auto_label == auto_label
+                    && c.disabled == disabled
+                    && (c.font_size - font.size).abs() < 0.01 =>
+            {
+                c
+            }
+            _ => {
+                let mut items: Vec<(LangId, String)> = Vec::new();
+                if allow_auto && (needle.is_empty() || auto_label.to_lowercase().contains(&needle)) {
+                    items.push((LangId::AUTO, auto_label.to_owned()));
+                }
+                let mut langs: Vec<LangId> = LangId::all().filter(|l| !disabled.contains(l)).collect();
+                crate::langs::sort(&mut langs);
+                items.extend(
+                    langs
+                        .into_iter()
+                        .filter(|l| crate::langs::matches(*l, &needle))
+                        .map(|l| (l, crate::langs::label(l))),
+                );
+                // The list scrolls under the search box, which stays in view. A
+                // scrolling list reports no wider than it is shown, so make room
+                // for the longest name here: the dropdown grows to fit it.
+                let widest = ui.fonts_mut(|f| {
+                    items
+                        .iter()
+                        .map(|(_, t)| f.layout_no_wrap(t.clone(), font.clone(), Color32::WHITE).size().x)
+                        .fold(0.0, f32::max)
+                });
+                let built = Arc::new(LangListCache {
+                    needle: needle.clone(),
+                    allow_auto,
+                    auto_label: auto_label.to_owned(),
+                    disabled: disabled.to_vec(),
+                    items,
+                    widest,
+                    font_size: font.size,
+                });
+                ui.ctx().data_mut(|d| d.insert_temp(cache_id, Arc::clone(&built)));
+                built
+            }
+        };
+        let items = &list.items;
 
         // The keyboard's place in the list: the current language at first,
         // the first match once the search changes.
@@ -268,7 +347,7 @@ pub fn lang_combo(
         let mut mark = match stored {
             Some(_) if r.changed() => 0,
             Some(m) => m,
-            None => items.iter().position(|l| *l == current).unwrap_or(0),
+            None => items.iter().position(|(l, _)| *l == current).unwrap_or(0),
         };
         let (down, up, page_down, page_up, enter) = ui.input(|i| {
             (
@@ -294,51 +373,47 @@ pub fn lang_combo(
         mark = mark.min(items.len().saturating_sub(1));
         let moved = down || up || page_down || page_up || r.changed();
         if enter && !items.is_empty() {
-            picked = Some(items[mark]);
+            picked = Some(items[mark].0);
             ui.close();
         }
 
-        let labels: Vec<String> = items
-            .iter()
-            .map(|&l| {
-                if l == LangId::AUTO {
-                    return auto_label.to_owned();
-                }
-                crate::langs::label(l)
-            })
-            .collect();
-        // The list scrolls under the search box, which stays in view. A
-        // scrolling list reports no wider than it is shown, so make room
-        // for the longest name here: the dropdown grows to fit it.
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let widest = ui.fonts_mut(|f| {
-            labels
-                .iter()
-                .map(|t| f.layout_no_wrap(t.clone(), font.clone(), Color32::WHITE).size().x)
-                .fold(0.0, f32::max)
-        });
-        ui.set_min_width(widest + 2.0 * ui.spacing().button_padding.x + ui.spacing().scroll.bar_width + 8.0);
+        ui.set_min_width(list.widest + 2.0 * ui.spacing().button_padding.x + ui.spacing().scroll.bar_width + 8.0);
         let marked_fill = ui.visuals().widgets.hovered.weak_bg_fill;
         let radius = ui.visuals().widgets.hovered.corner_radius;
         let room = dropdown::list_room(ui).min(LIST_HEIGHT);
-        egui::ScrollArea::vertical().id_salt("languages").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+        let row_h = (ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y)
+            .max(ui.spacing().interact_size.y);
+        let scroll_target = if moved {
+            Some(mark)
+        } else if settling && needle.is_empty() {
+            items.iter().position(|(l, _)| *l == current)
+        } else {
+            None
+        };
+        let mut scroll = egui::ScrollArea::vertical().id_salt("languages").max_height(room).auto_shrink([false, true]);
+        if let Some(target) = scroll_target {
+            let stride = row_h + ui.spacing().item_spacing.y;
+            let y = target as f32 * stride;
+            scroll = scroll.vertical_scroll_offset((y - room * 0.5 + row_h * 0.5).max(0.0));
+        }
+        scroll.show_rows(ui, row_h, items.len(), |ui, range| {
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-                for (n, (l, text)) in items.iter().copied().zip(labels).enumerate() {
+                for n in range {
+                    let (l, ref text) = items[n];
+                    // Load only the scripts of rows actually scrolled into view.
+                    crate::fonts::request_fonts_for(ui.ctx(), text);
                     let behind = ui.painter().add(egui::Shape::Noop);
                     // A right-to-left name (Arabic, Hebrew, Persian…) needs
                     // the bidi layout; the others go as they are.
                     let text = crate::bidi::rich(
                         ui,
-                        RichText::new(text).text_style(egui::TextStyle::Button),
+                        RichText::new(text.as_str()).text_style(egui::TextStyle::Button),
                         egui::text::TextWrapping::no_max_width(),
                         false,
                     );
                     let resp = ui.selectable_label(l == current, text);
                     if n == mark && l != current {
                         ui.painter().set(behind, egui::Shape::rect_filled(resp.rect, radius, marked_fill));
-                    }
-                    if (moved && n == mark) || (settling && needle.is_empty() && l == current) {
-                        resp.scroll_to_me(Some(egui::Align::Center));
                     }
                     if resp.clicked() {
                         picked = Some(l);
