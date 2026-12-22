@@ -7,6 +7,17 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-22
+
+### Added
+
+- Options → Updates now includes an in-app **Install** action on Windows and Linux (downloads via the engine HTTP client with proxy support, launches the Windows setup installer, or atomically replaces a running Linux AppImage) and a direct **Download .dmg** button on macOS.
+
+### Fixed
+
+- Upgraded `rquickjs` from `0.14.0` to `0.15.0` to address `RUSTSEC-2026-0709`.
+- Fixed a broken intra-doc link in `fonts.rs` and unwrapped soft line breaks in recent release notes for GitHub Releases.
+
 ## [0.2.1] - 2026-12-22
 
 ### Added
