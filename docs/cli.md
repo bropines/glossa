@@ -377,7 +377,6 @@ $ glossa-cli services
 * yandex-web                   Yandex                           [Bundled]
 * deepl-web                    DeepL                            [Bundled]
 * lara                         Lara                             [Bundled]
-* modernmt                     ModernMT                         [Bundled]
   deepl                        DeepL API (key)                  [Built-in] (needs a key)
   deeplx                       DeepLX                           [Built-in]
   libretranslate               LibreTranslate                   [Built-in]

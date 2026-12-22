@@ -57,7 +57,6 @@
 | Yandex (`yandex-web`) | `translate.yandex.net` | включён |
 | DeepL (`deepl-web`) | `oneshot-free.www.deepl.com` | включён |
 | Lara (`lara`) | `webapi.laratranslate.com` | включён |
-| ModernMT (`modernmt`) | `www.modernmt.com` | включён |
 | DeepL API (`deepl`) | `api-free.deepl.com` или `api.deepl.com`, в зависимости от вида ключа | выключен (нужен ключ) |
 | Yandex Cloud (`yandex`) | `translate.api.cloud.yandex.net` | выключен (нужен ключ) |
 | LibreTranslate (`libretranslate`) | заданный вами сервер; пока не задан, `libretranslate.com` | выключен |
@@ -281,7 +280,7 @@ Glossa запускается и работает без сети; не рабо
 disabled = [
   "google", "google-dictionary", "bing", "mymemory", "lingva", "libretranslate",
   "deepl", "deeplx", "yandex", "lens",
-  "yandex-web", "deepl-web", "lara", "modernmt", "multitran", "lingvo-live",
+  "yandex-web", "deepl-web", "lara", "multitran", "lingvo-live",
   "oxford-learners", "wiktionary", "youdao", "dic-academic",
   "translate-academic", "wikipedia", "urban-dictionary",
 ]

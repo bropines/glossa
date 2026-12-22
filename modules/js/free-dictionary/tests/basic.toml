@@ -1,4 +1,4 @@
-# Cases for `glossa-cli module test`. The module calls dictionaryapi.dev;
+# Cases for `glossa-cli module test`. The module calls freedictionaryapi.com;
 # the [[case.http]] entries are what the service answered, so the cases run
 # offline. Refresh them with `glossa-cli module test --record` (it writes
 # tests/recorded/) and compare. See docs/modules/testing.md.
@@ -17,7 +17,7 @@ headword = "hello"
 contains = ["greeting (salutation)", "/həˈləʊ/", "She gave me a cheery hello."]
 result = { pronunciations = [{ region = "UK" }, { region = "US" }], link = "https://en.wiktionary.org/wiki/hello" }
 [[case.http]]
-url = "https://api.dictionaryapi.dev/api/v2/entries/en/hello"
+url = "https://freedictionaryapi.com/api/v1/entries/en/hello"
 body_file = "responses/hello.json"
 
 [[case]]
@@ -27,9 +27,9 @@ text = "qwzxv"
 from = "en"
 expect = { error = "not_found", error_contains = "qwzxv" }
 [[case.http]]
-url = "https://api.dictionaryapi.dev/api/v2/entries/en/qwzxv"
-status = 404
-body = '{"title": "No Definitions Found"}'
+url = "https://freedictionaryapi.com/api/v1/entries/en/qwzxv"
+status = 200
+body = '{"word": "qwzxv", "entries": []}'
 
 [[case]]
 name = "only English is offered"
@@ -45,7 +45,7 @@ text = "slow"
 from = "en"
 expect = { error = "rate_limited" }
 [[case.http]]
-url = "https://api.dictionaryapi.dev/api/v2/entries/en/slow"
+url = "https://freedictionaryapi.com/api/v1/entries/en/slow"
 status = 429
 body = "Too Many Requests"
 
@@ -54,20 +54,20 @@ name = "an outage is an http error"
 op = "dictionary"
 text = "down"
 from = "en"
-expect = { error = "module", error_contains = "dictionaryapi.dev answered 503" }
+expect = { error = "module", error_contains = "freedictionaryapi.com answered 503" }
 [[case.http]]
-url = "https://api.dictionaryapi.dev/api/v2/entries/en/down"
+url = "https://freedictionaryapi.com/api/v1/entries/en/down"
 status = 503
 body = "Service Unavailable"
 
 [[case]]
-name = "an answer that is not a list of entries is a bad response"
+name = "an answer that is missing the entries list is a bad response"
 op = "dictionary"
 text = "shape"
 from = "en"
 expect = { error = "bad_response", error_contains = "changed its answer" }
 [[case.http]]
-url = "https://api.dictionaryapi.dev/api/v2/entries/en/shape"
+url = "https://freedictionaryapi.com/api/v1/entries/en/shape"
 body = '{"word": "shape", "meanings": []}'
 
 # A health check against the real service: only the shape of the answer is

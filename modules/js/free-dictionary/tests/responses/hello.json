@@ -1,25 +1,41 @@
-[
-  {
-    "word": "hello",
-    "phonetics": [
-      { "text": "/həˈləʊ/", "audio": "https://api.dictionaryapi.dev/media/pronunciations/en/hello-uk.mp3" },
-      { "text": "/həˈloʊ/", "audio": "https://api.dictionaryapi.dev/media/pronunciations/en/hello-us.mp3" }
-    ],
-    "meanings": [
-      {
-        "partOfSpeech": "noun",
-        "definitions": [
-          { "definition": "\"Hello!\" or an equivalent greeting.", "example": "She gave me a cheery hello." },
-          { "definition": "A second definition the option cuts off." }
-        ],
-        "synonyms": ["greeting"]
-      },
-      {
-        "partOfSpeech": "interjection",
-        "definitions": [{ "definition": "A greeting (salutation) said when meeting someone." }],
-        "synonyms": ["hi", "greeting"]
-      }
-    ],
-    "sourceUrls": ["https://en.wiktionary.org/wiki/hello"]
+{
+  "word": "hello",
+  "entries": [
+    {
+      "language": { "code": "en", "name": "English" },
+      "partOfSpeech": "noun",
+      "pronunciations": [
+        { "type": "ipa", "text": "/həˈləʊ/", "tags": ["Received Pronunciation"] },
+        { "type": "ipa", "text": "/həˈloʊ/", "tags": ["General American"] }
+      ],
+      "senses": [
+        {
+          "definition": "\"Hello!\" or an equivalent greeting.",
+          "examples": ["She gave me a cheery hello."]
+        },
+        {
+          "definition": "A second definition the option cuts off."
+        }
+      ],
+      "synonyms": ["greeting"]
+    },
+    {
+      "language": { "code": "en", "name": "English" },
+      "partOfSpeech": "interjection",
+      "pronunciations": [],
+      "senses": [
+        {
+          "definition": "A greeting (salutation) said when meeting someone."
+        }
+      ],
+      "synonyms": ["hi", "greeting"]
+    }
+  ],
+  "source": {
+    "url": "https://en.wiktionary.org/wiki/hello",
+    "license": {
+      "name": "CC BY-SA 4.0",
+      "url": "https://creativecommons.org/licenses/by-sa/4.0/"
+    }
   }
-]
+}

@@ -7,6 +7,22 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+### Changed
+
+- The example `free-dictionary` JavaScript module now uses
+  `freedictionaryapi.com` (Wiktionary-backed JSON API, no key) instead of
+  `api.dictionaryapi.dev`, which blocked cloud/CI runners with HTTP 403.
+- Dependabot now checks monthly instead of weekly and ignores major version
+  bumps to reduce pull-request noise.
+
+### Removed
+
+- Removed the bundled `modernmt` module; ModernMT became Lara Translate,
+  which is already supported by the bundled `lara` module. Legacy QTranslate
+  service id 41 now maps to `lara`.
+
 ### Fixed
 
 - The Windows one-command installer now accepts installed preview versions

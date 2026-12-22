@@ -1,15 +1,15 @@
-# An English dictionary from https://dictionaryapi.dev (free, no key).
+# An English dictionary from https://freedictionaryapi.com (free, no key).
 # The smallest useful Glossa JavaScript module: one entry point, one host.
 capabilities = ["dictionary"]
 
 [module]
 id = "free-dictionary"
 name = "Free Dictionary"
-version = "1.0.0"
+version = "1.1.0"
 runtime = "js"
 entry = "main.js"
-description = "English definitions, phonetics and examples from dictionaryapi.dev."
-homepage = "https://dictionaryapi.dev"
+description = "English definitions, phonetics and examples from freedictionaryapi.com."
+homepage = "https://freedictionaryapi.com"
 license = "MIT"
 # One word at a time; the longest English words are well under this.
 max_input_chars = 100
@@ -17,7 +17,7 @@ max_input_chars = 100
 ready_to_use = true
 
 [permissions]
-network = ["api.dictionaryapi.dev"]
+network = ["freedictionaryapi.com"]
 
 [[options]]
 key = "max_definitions"

@@ -46,7 +46,8 @@ pub static SERVICE_IDS: &[(u32, &str)] = &[
     (29, "oxford-learners"),
     (30, "papago"),
     (31, "deepl-web"),
-    (41, "modernmt"),
+    // ModernMT became Lara Translate.
+    (41, "lara"),
     (42, "amazon"),
     (82, "wiktionary"),
     (83, "dic-academic"),

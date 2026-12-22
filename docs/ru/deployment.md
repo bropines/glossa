@@ -351,7 +351,6 @@ Glossa не просит прав администратора и в них не
 | DeepL (без ключа) | `oneshot-free.www.deepl.com` |
 | DeepL API (с ключом) | `api-free.deepl.com`, `api.deepl.com` |
 | Lara | `webapi.laratranslate.com` |
-| ModernMT | `www.modernmt.com` |
 | LibreTranslate, Lingva, DeepLX | сервер, заданный в настройках сервиса (по умолчанию `libretranslate.com`, `lingva.ml`, `127.0.0.1:1188`) |
 | ИИ-подключения | базовый URL подключения: `api.openai.com`, `openrouter.ai`, `api.deepseek.com`, `generativelanguage.googleapis.com`, `api.groq.com`, `api.mistral.ai` или ваш собственный |
 | Google Lens (распознавание текста) | `lensfrontend-pa.googleapis.com` |

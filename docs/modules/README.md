@@ -878,7 +878,6 @@ switched on when they first appear.
 | `yandex-web` | Yandex | translate, detect, dictionary | translate.yandex.net, the endpoint Yandex's browser clients use |
 | `deepl-web` | DeepL | translate | the free endpoint of DeepL's iOS app (rate-limited after a burst, not offered in every country); settings pick American or British English and Brazilian or European Portuguese |
 | `lara` | Lara | translate | laratranslate.com's web API |
-| `modernmt` | ModernMT | translate | the form behind modernmt.com/translate |
 | `multitran` | Multitran | dictionary | multitran.com result pages |
 | `lingvo-live` | ABBYY Lingvo Live | dictionary | Lingvo Live's word-card JSON |
 | `oxford-learners` | Oxford Learner's Dictionary | dictionary (English) | oxfordlearnersdictionaries.com entry pages |

@@ -2,7 +2,7 @@
 # module.toml (English). See docs/modules/README.md#translations.
 
 [module]
-description = "Английские определения, транскрипция и примеры с dictionaryapi.dev."
+description = "Английские определения, транскрипция и примеры с freedictionaryapi.com."
 
 [options.max_definitions]
 label = "Определений на часть речи"

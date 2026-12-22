@@ -333,7 +333,6 @@ otherwise, made by `glossa` and `glossa-cli` (`glossa.exe`,
 | DeepL (keyless) | `oneshot-free.www.deepl.com` |
 | DeepL API (key) | `api-free.deepl.com`, `api.deepl.com` |
 | Lara | `webapi.laratranslate.com` |
-| ModernMT | `www.modernmt.com` |
 | LibreTranslate, Lingva, DeepLX | the server set in the service's options (defaults: `libretranslate.com`, `lingva.ml`, `127.0.0.1:1188`) |
 | AI endpoints | the endpoint's base URL: `api.openai.com`, `openrouter.ai`, `api.deepseek.com`, `generativelanguage.googleapis.com`, `api.groq.com`, `api.mistral.ai`, or your own |
 | Google Lens (text recognition) | `lensfrontend-pa.googleapis.com` |
