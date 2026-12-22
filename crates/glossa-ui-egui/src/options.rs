@@ -2719,6 +2719,8 @@ fn mouse_mode_options(app: &GlossaApp, ui: &mut egui::Ui, look: &crate::style::L
     let ctrl_only = crate::widgets::shortcut_text(&app.t("options.advanced.mouse_ctrl_only"));
     ui.checkbox(&mut d.mouse_mode.ctrl_only, ctrl_only);
     hint(ui, look, &crate::widgets::shortcut_text(&app.t("options.advanced.mouse_ctrl_only_hint")));
+    ui.checkbox(&mut d.mouse_mode.fallback_to_copy, app.t("options.advanced.mouse_fallback_copy"));
+    hint(ui, look, &app.t("options.advanced.mouse_fallback_copy_hint"));
     ui.label(RichText::new(app.t("options.advanced.mouse_mode_note")).small().color(look.weak_text()));
 }
 

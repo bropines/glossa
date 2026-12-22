@@ -186,10 +186,21 @@ pub fn selection_task(cfg: &Config, gesture: Gesture, seen: Instant) -> Option<T
             std::thread::sleep(Duration::from_millis(60));
             let mut quiet = cfg.clone();
             quiet.advanced.copy_action = CopyAction::AccessibilityOnly;
-            match crate::actions::read_selection(&quiet, Action::ShowPopup)? {
-                Task::Selection { text: Some(t), .. } => (t, Some(at)),
-                _ => return None,
-            }
+            let picked = match crate::actions::read_selection(&quiet, Action::ShowPopup)? {
+                Task::Selection { text: Some(t), .. } => Some(t),
+                _ if m.fallback_to_copy && cfg.advanced.copy_action != CopyAction::AccessibilityOnly => {
+                    // Apps such as Discord (Electron) and Firefox often expose
+                    // no UIA TextPattern selection. Fall back to the user's
+                    // copy action (terminals and exceptions are still skipped
+                    // inside `read_selection` / `capture_selection`).
+                    match crate::actions::read_selection(cfg, Action::ShowPopup)? {
+                        Task::Selection { text: Some(t), .. } => Some(t),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            (picked?, Some(at))
         }
         Gesture::Text { text, at } => {
             let fg = glossa_platform::window::foreground_window();

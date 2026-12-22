@@ -1184,6 +1184,16 @@ pub static STRINGS: &[(&str, &str, Option<&str>)] = &[
         "Only a selection made with Ctrl held down is translated; ordinary selections are left alone.",
         None,
     ),
+    (
+        "options.advanced.mouse_fallback_copy",
+        "Fall back to copy shortcut when an app hides its selection",
+        None,
+    ),
+    (
+        "options.advanced.mouse_fallback_copy_hint",
+        "Needed for apps such as Discord and Firefox when UI Automation returns nothing. Never sends Ctrl+C to terminals or excluded windows.",
+        None,
+    ),
     ("options.advanced.api_keys", "API keys", Some("w:17:1158")),
     ("options.advanced.ocr_key", "OCR API key:", Some("w:17:1195")),
     ("options.advanced.browser_default", "system default", None),

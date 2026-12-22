@@ -514,6 +514,7 @@ Mouse mode*.
 | `enabled` | bool | `false` | Mouse mode on. Also toggled by the `toggle_mouse_mode` action, which a tray click runs by default (see [`[tray]`](#tray)). |
 | `behaviour` | `"show_icon"`, `"show_translation"`, `"show_translation_and_read"` | `"show_icon"` | After a selection: show a small button by the pointer, show the translation straight away, or show it and read it aloud. |
 | `ctrl_only` | bool | `false` | React only while Ctrl is held. |
+| `fallback_to_copy` | bool | `true` | When UI Automation (or Accessibility) returns no selected text — common in Electron apps such as Discord and some browsers — fall back to the configured copy shortcut. Terminals and excluded windows are still skipped. |
 | `tray_click_toggles` | bool | — | Old: read from older files and moved into `[tray] click` (`false` becomes `"show_main_window"`), then dropped. |
 
 ### `[tray]`
