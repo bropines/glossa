@@ -19,6 +19,12 @@ the notes of its GitHub release.
   use the popup backdrop and an opaque background when blur is unavailable.
 - The Windows one-command installer now accepts installed preview versions
   such as `0.1.4-preview.1` when upgrading to a stable release.
+- On Windows 10, rounded window corners no longer clip or render unevenly.
+- Font rendering is sharper at 100% display scaling.
+- On Windows, the GPU renderer now defaults to Direct3D 12 and prefers the
+  integrated GPU to reduce memory usage on dual-GPU laptops.
+- Reduced CPU overhead for software rendering (WARP) by disabling dithering
+  and low-latency frame queuing.
 
 ## [0.2.0] - 2026-12-22
 

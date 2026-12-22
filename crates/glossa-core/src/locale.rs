@@ -1048,7 +1048,7 @@ pub static STRINGS: &[(&str, &str, Option<&str>)] = &[
     ("options.appearance.renderer_software", "Software — no GPU (WARP)", None),
     (
         "options.appearance.renderer_hint",
-        "How windows are drawn. OpenGL uses the least memory; try another if windows stay black or flicker.",
+        "How windows are drawn. OpenGL uses the least memory; on Windows, GPU prefers the integrated GPU to save memory, and Software uses more CPU when moving the mouse or redrawing windows. Try another if windows stay black or flicker.",
         None,
     ),
     ("options.appearance.unload_after", "Unload graphics after hiding, s (0 = never):", None),
