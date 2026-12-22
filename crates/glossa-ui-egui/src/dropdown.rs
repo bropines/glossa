@@ -261,25 +261,22 @@ pub fn show<R>(
     // (decided below, once the list has seen this frame's input).
     // (From the events: a press and release in one frame leave no press
     // origin behind.)
-    let (presses, owner_focused, inner, ppp) = ctx.input(|i| {
-        let presses: Vec<Pos2> = i
-            .events
-            .iter()
-            .filter_map(|e| match e {
-                Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
-                _ => None,
-            })
-            .collect();
-        (presses, i.focused, i.viewport().inner_rect, i.pixels_per_point())
+    let (press_outside, owner_focused, inner, ppp) = ctx.input(|i| {
+        let inside = |p: &Pos2| anchor.contains(*p) || st.area.is_some_and(|a| a.contains(*p));
+        let press_outside = i.events.iter().any(|e| match e {
+            Event::PointerButton { pos, pressed: true, .. } => !inside(pos),
+            _ => false,
+        });
+        (press_outside, i.focused, i.viewport().inner_rect, i.pixels_per_point())
     });
-    let inside = |p: &Pos2| anchor.contains(*p) || st.area.is_some_and(|a| a.contains(*p));
-    let press_outside = presses.iter().any(|p| !inside(p));
 
-    let monitors = window::monitors();
-    let can_window = inner.is_some() && !monitors.is_empty();
     let room = ctx.content_rect();
     let last_size_id = id.with("last-size");
+    let mut monitors = None;
     if st.in_window.is_none() {
+        let m = window::monitors();
+        let can_window = inner.is_some() && !m.is_empty();
+        monitors = Some(m);
         let last: Option<Vec2> = ctx.data(|d| d.get_temp(last_size_id));
         // A list that fills whatever room it gets (see [`list_room`]) and
         // filled all of it last time was cut short by that room (a cramped
@@ -301,6 +298,7 @@ pub fn show<R>(
         st.opened = Some(std::time::Instant::now());
     }
     let (result, close_now, list_focused) = if st.in_window == Some(false) {
+        let monitors = monitors.unwrap_or_else(window::monitors);
         show_window(&ctx, id, &mut st, anchor, inner.unwrap_or(Rect::ZERO), ppp, &monitors, min_width, max_height, add)
     } else {
         let space = if st.above { anchor.min.y - room.min.y } else { room.max.y - anchor.max.y };
@@ -317,7 +315,16 @@ pub fn show<R>(
     }
     let seen = Seen { press_outside, owner_focused, list_focused };
     let keep = keep_open(&mut st.focus, st.ignore_focus, seen);
-    if !keep {
+    if !keep && tracing::enabled!(tracing::Level::TRACE) {
+        let presses: Vec<Pos2> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
+                    _ => None,
+                })
+                .collect()
+        });
         tracing::trace!(?seen, ?presses, "dropdown closed from outside");
     }
     if close_now || !keep {
@@ -432,12 +439,13 @@ fn show_window<R>(
 
     // What the user types goes to the window that has the focus, which is
     // still the one the list belongs to: hand it on.
-    let forwarded: Vec<Event> = ctx.input(|i| {
-        i.events
-            .iter()
-            .filter(|e| matches!(e, Event::Key { .. } | Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Cut))
-            .cloned()
-            .collect()
+    let mut forwarded: Vec<Event> = Vec::new();
+    ctx.input(|i| {
+        for e in &i.events {
+            if matches!(e, Event::Key { .. } | Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Cut) {
+                forwarded.push(e.clone());
+            }
+        }
     });
 
     let settling = !st.shown;
@@ -512,10 +520,12 @@ fn show_window<R>(
             tracing::debug!(age = st.age, ms, "dropdown window shown");
         }
     }
-    let visuals = ctx.global_style().visuals.clone();
-    let border = visuals.window_stroke.color;
+    let (border, radius) = {
+        let style = ctx.global_style();
+        (style.visuals.window_stroke.color, style.visuals.menu_corner_radius.nw as f32)
+    };
     keep_from_activating(st, &title, (border.r(), border.g(), border.b()));
-    round_window(st, &title, visuals.menu_corner_radius.nw as f32);
+    round_window(st, &title, radius);
     (result, close_now, focused)
 }
 

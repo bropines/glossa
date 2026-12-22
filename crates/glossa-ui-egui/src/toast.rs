@@ -73,8 +73,8 @@ impl Toast {
 /// Let the messages that are not errors run out.
 pub fn tick(app: &mut GlossaApp, ctx: &egui::Context) {
     app.toasts.retain(|_, t| t.error || t.at.elapsed() <= LIFE);
-    if app.toasts.values().any(|t| !t.error) {
-        ctx.request_repaint_after(Duration::from_millis(500));
+    if let Some(left) = app.toasts.values().filter(|t| !t.error).map(|t| LIFE.saturating_sub(t.at.elapsed())).min() {
+        ctx.request_repaint_after(left);
     }
 }
 

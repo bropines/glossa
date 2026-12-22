@@ -517,20 +517,32 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
     let min_w = cfg.min_width;
     // Width follows the content: measure the text wrapped at the maximum, and
     // the header, and take the wider, within the configured bounds.
+    let title = st.title(app);
     let font = look.text_font();
-    let body_text = st
-        .partial
-        .clone()
-        .filter(|_| st.busy)
-        .or_else(|| st.outcome.as_ref().map(|o| display_text(o)))
-        .or_else(|| st.error.as_ref().map(|e| e.headline.clone()))
-        .unwrap_or_default();
-    let wrap_w = (max_w - 16.0).max(60.0);
-    let text_w = ui.ctx().fonts_mut(|f| f.layout(body_text, font.clone(), Color32::WHITE, wrap_w)).size().x;
+    let mut display_block: Option<String> = None;
+    let text_w = if fixed {
+        0.0
+    } else {
+        let body_text = if let Some(p) = st.partial.as_deref().filter(|_| st.busy) {
+            p
+        } else if let Some(o) = st.outcome.as_ref() {
+            display_block.insert(display_text(o)).as_str()
+        } else if let Some(e) = st.error.as_ref() {
+            e.headline.as_str()
+        } else {
+            ""
+        };
+        if body_text.is_empty() {
+            0.0
+        } else {
+            let wrap_w = (max_w - 16.0).max(60.0);
+            ui.ctx().fonts_mut(|f| f.layout(body_text.to_owned(), font.clone(), Color32::WHITE, wrap_w)).size().x
+        }
+    };
     let title_w = ui
         .ctx()
         .fonts_mut(|f| {
-            f.layout_no_wrap(st.title(app), egui::FontId::proportional(look.text_size * 1.15), Color32::WHITE)
+            f.layout_no_wrap(title.clone(), egui::FontId::proportional(look.text_size * 1.15), Color32::WHITE)
         })
         .size()
         .x
@@ -605,7 +617,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
             }
             let title_resp = title_ui.add(
                 egui::Label::new(
-                    RichText::new(st.title(app)).size(look.text_size * 1.15).color(text_color.gamma_multiply(0.85)),
+                    RichText::new(title).size(look.text_size * 1.15).color(text_color.gamma_multiply(0.85)),
                 )
                 .sense(Sense::click_and_drag())
                 .selectable(false)
@@ -690,14 +702,14 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
                 let ui = &mut actions_ui;
                 ui.spacing_mut().item_spacing.x = 1.0;
                 let size = icon_base;
-                let translation = st.outcome.as_ref().map(|o| o.translation.text.clone()).unwrap_or_default();
+                let translation = st.outcome.as_ref().map(|o| o.translation.text.as_str()).unwrap_or("");
                 let has = !translation.is_empty();
                 if ui
                     .add_enabled(has, egui::Button::new("Aa").min_size(vec2(size, size)).small())
                     .on_hover_text(app.t("reader.open"))
                     .clicked()
                 {
-                    crate::reader::open(app, st.source.clone(), translation.clone());
+                    crate::reader::open(app, st.source.clone(), translation.to_owned());
                 }
                 let star = if st.favorite { Icon::StarFilled } else { Icon::Star };
                 let tip = if st.favorite { app.t("msg.remove_favorite") } else { app.t("msg.add_favorite") };
@@ -723,7 +735,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
                 if cfg.icons.copy
                     && icons::sized_button(ui, &look, Icon::Copy, &app.t("popup.copy"), size, has).clicked()
                 {
-                    app.copy_text_quietly(&translation);
+                    app.copy_text_quietly(translation);
                 }
                 if cfg.icons.replace
                     && icons::sized_button(ui, &look, Icon::Replace, &app.t("popup.replace"), size, has).clicked()
@@ -780,8 +792,8 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
             } else {
                 (cfg.max_height - 40.0 - icon - strip_h).max(20.0)
             };
-            if let Some(partial) = st.partial.clone().filter(|_| st.busy) {
-                let rtl = glossa_core::text::guessed_direction(&partial).is_rtl();
+            if let Some(partial) = st.partial.as_deref().filter(|_| st.busy) {
+                let rtl = glossa_core::text::guessed_direction(partial).is_rtl();
                 let out = egui::ScrollArea::vertical().max_height(scroll_h).stick_to_bottom(true).show(ui, |ui| {
                     crate::bidi::label(ui, RichText::new(partial).font(font.clone()).color(text_color), rtl);
                 });
@@ -795,16 +807,24 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
                 // Nothing can translate: say where services are switched on
                 // instead of the bare "no provider" error.
                 crate::main_window::no_translator_note(app, ui, Some(text_color));
-            } else if let Some(e) = st.error.clone() {
+            } else if st.error.is_some() {
                 // The message, and under it the ways out as small buttons.
                 let ids: Vec<String> = strip_providers.iter().map(|s| s.id.clone()).collect();
                 let next = crate::errors::next_service(&ids, &st.service).map(str::to_owned);
                 let next_name = next.as_deref().and_then(|id| service_name(app, id)).map(|n| short_service(&n));
                 let style =
                     crate::errors::Style { font: font.clone(), weak: text_color.gamma_multiply(0.62), compact: true };
-                if let Some(fix) = crate::errors::show(ui, app, &e, &style, next_name.as_deref()) {
+                let fix = {
+                    let e = st.error.as_ref().unwrap();
+                    crate::errors::show(ui, app, e, &style, next_name.as_deref())
+                };
+                if let Some(fix) = fix {
                     let asked = st.service.clone();
-                    match crate::errors::apply(app, &e, fix, &asked) {
+                    let action = {
+                        let e = st.error.as_ref().unwrap();
+                        crate::errors::apply(app, e, fix, &asked)
+                    };
+                    match action {
                         Some(crate::errors::Fix::Retry) => retarget_same(app, st),
                         Some(crate::errors::Fix::NextService) => {
                             if let Some(id) = next {
@@ -815,13 +835,14 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
                         _ => {}
                     }
                 }
-            } else if let Some(o) = st.outcome.clone() {
-                let primary = o.translation.text.clone();
-                let rtl = o.pair.to.is_rtl() || glossa_core::text::guessed_direction(&primary).is_rtl();
-                let secondary = secondary_text(&o.translation);
-                let note = fallback_note(app, &o);
+            } else if let Some(o) = st.outcome.as_deref() {
+                let primary = o.translation.text.as_str();
+                let rtl = o.pair.to.is_rtl() || glossa_core::text::guessed_direction(primary).is_rtl();
+                let block = display_block.get_or_insert_with(|| display_text(o));
+                let secondary = secondary_text(block, primary);
+                let note = fallback_note(app, o);
                 let primary_label = |ui: &mut egui::Ui| {
-                    crate::bidi::label(ui, RichText::new(primary.clone()).font(font.clone()).color(text_color), rtl);
+                    crate::bidi::label(ui, RichText::new(primary).font(font.clone()).color(text_color), rtl);
                     if let Some((note, why)) = &note {
                         let small = egui::FontId::proportional(font.size * 0.8);
                         ui.label(RichText::new(note).font(small).color(text_color.gamma_multiply(0.62)))
@@ -834,7 +855,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
                     let text = RichText::new(text).font(secondary_font.clone()).color(text_color.gamma_multiply(0.62));
                     crate::bidi::label(ui, text, rtl);
                 };
-                match (&secondary, fixed) {
+                match (secondary, fixed) {
                     // A fixed window: the translation above, the rest below,
                     // the line between them in the middle of the window.
                     (Some(extra), true) => {
@@ -866,7 +887,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
                             .auto_shrink([false, !fixed])
                             .show(ui, |ui| {
                                 primary_label(ui);
-                                if let Some(extra) = &secondary {
+                                if let Some(extra) = secondary {
                                     ui.add_space(4.0);
                                     let y = ui.cursor().top();
                                     ui.painter().hline(ui.max_rect().x_range(), y, separator);
@@ -1063,10 +1084,9 @@ fn display_text(o: &TranslationOutcome) -> String {
 
 /// Everything after the translation itself (romanisation, dictionary
 /// block), shown under a line in a quieter colour.
-fn secondary_text(t: &glossa_core::Translation) -> Option<String> {
-    let block = t.as_display_block();
-    let rest = block.strip_prefix(t.text.as_str())?.trim_start_matches(['\n', '\r']);
-    (!rest.trim().is_empty()).then(|| rest.to_owned())
+fn secondary_text<'a>(block: &'a str, primary: &str) -> Option<&'a str> {
+    let rest = block.strip_prefix(primary)?.trim_start_matches(['\n', '\r']);
+    (!rest.trim().is_empty()).then_some(rest)
 }
 
 #[cfg(test)]
