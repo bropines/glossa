@@ -39,8 +39,10 @@ const BAR: f32 = 34.0;
 const MIN_WIDTH: f32 = 352.0;
 
 pub struct InPlace {
-    /// The captured region, in its own pixels.
-    image: Arc<image::RgbaImage>,
+    /// The captured region, dropped once uploaded to `texture`.
+    image: Option<image::RgbaImage>,
+    /// The captured region's width in pixels, kept after `image` is dropped.
+    image_width: u32,
     /// Where it is on the virtual desktop, in pixels.
     region: GRect,
     /// The display scale of the monitor it is on.
@@ -104,8 +106,10 @@ pub fn open(app: &mut GlossaApp, image: image::RgbaImage, region: GRect, outcome
         .map(|t| t.pair.to)
         .filter(|l| l.is_language())
         .unwrap_or_else(|| crate::ocr::target_language(app));
+    let image_width = image.width();
     app.in_place = Some(InPlace {
-        image: Arc::new(image),
+        image: Some(image),
+        image_width,
         region,
         scale,
         outcome,
@@ -146,6 +150,59 @@ fn items_for(image: &image::RgbaImage, outcome: &OcrOutcome) -> Vec<Item> {
         } else {
             for line in &block.lines {
                 out.push(item(image, line.bounds, line.angle, &line.text, false));
+            }
+        }
+    }
+    out
+}
+
+/// Rebuild overlay items for a re-translation using already-sampled colours
+/// so the raw screenshot does not need to stay in CPU memory.
+fn items_with_colours(colours: &[(Vec2, Vec2, Color32, Color32)], outcome: &OcrOutcome) -> Vec<Item> {
+    let lookup = |r: GRect, idx: usize| -> (Color32, Color32) {
+        let c = vec2(r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let s = vec2(r.width, r.height);
+        if let Some(&(_, _, bg, fg)) =
+            colours.get(idx).filter(|(oc, os, _, _)| (*oc - c).length_sq() < 1.0 && (*os - s).length_sq() < 1.0)
+        {
+            return (bg, fg);
+        }
+        colours
+            .iter()
+            .min_by(|(ac, _, _, _), (bc, _, _, _)| (*ac - c).length_sq().total_cmp(&(*bc - c).length_sq()))
+            .map(|&(_, _, bg, fg)| (bg, fg))
+            .unwrap_or((Color32::BLACK, Color32::WHITE))
+    };
+    let mut out = Vec::new();
+    let mut idx = 0;
+    for block in &outcome.blocks {
+        if block.lines.is_empty() {
+            let (background, text_color) = lookup(block.bounds, idx);
+            idx += 1;
+            out.push(Item {
+                centre: vec2(block.bounds.x + block.bounds.width / 2.0, block.bounds.y + block.bounds.height / 2.0),
+                size: vec2(block.bounds.width, block.bounds.height),
+                angle: block.angle,
+                text: block.translation.trim().to_owned(),
+                wrap: true,
+                background,
+                text_color,
+                font_size: None,
+            });
+        } else {
+            for line in &block.lines {
+                let (background, text_color) = lookup(line.bounds, idx);
+                idx += 1;
+                out.push(Item {
+                    centre: vec2(line.bounds.x + line.bounds.width / 2.0, line.bounds.y + line.bounds.height / 2.0),
+                    size: vec2(line.bounds.width, line.bounds.height),
+                    angle: line.angle,
+                    text: line.text.trim().to_owned(),
+                    wrap: false,
+                    background,
+                    text_color,
+                    font_size: None,
+                });
             }
         }
     }
@@ -261,8 +318,9 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
     let texture = st
         .texture
         .get_or_insert_with(|| {
-            let px = [st.image.width() as usize, st.image.height() as usize];
-            let img = egui::ColorImage::from_rgba_unmultiplied(px, st.image.as_raw());
+            let image = st.image.take().expect("in-place image dropped before texture upload");
+            let px = [image.width() as usize, image.height() as usize];
+            let img = egui::ColorImage::from_rgba_unmultiplied(px, image.as_raw());
             ctx.load_texture("in-place", img, egui::TextureOptions::LINEAR)
         })
         .clone();
@@ -283,7 +341,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
         p.image(texture.id(), picture, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         let held = ui.allocate_rect(picture, Sense::click_and_drag());
         if !st.show_original {
-            let k = picture.width() / st.image.width().max(1) as f32;
+            let k = picture.width() / st.image_width.max(1) as f32;
             let text: Vec<_> = st.items.iter_mut().map(|item| layout_item(&p, picture.min, k, item)).collect();
             let peek = !menu && st.selection.interact(ui, &held, &text, bar);
             if !peek {

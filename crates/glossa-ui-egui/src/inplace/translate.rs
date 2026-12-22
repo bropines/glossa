@@ -2,7 +2,7 @@
 //! receiver, so a late reply cannot replace a newer translation or reach
 //! another capture of the same size.
 
-use super::{items_for, GlossaApp, InPlace, Item};
+use super::{items_with_colours, GlossaApp, InPlace, Item};
 use glossa_core::{Error, LangId, Result};
 use glossa_engine::OcrOutcome;
 use glossa_modules::CancelToken;
@@ -62,7 +62,7 @@ pub(super) fn picker(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace) {
 fn start(app: &GlossaApp, st: &InPlace, target: LangId) -> Result<Pending> {
     let engine = app.engine.clone();
     let source = st.outcome.clone();
-    let image = st.image.clone();
+    let colours: Vec<_> = st.items.iter().map(|i| (i.centre, i.size, i.background, i.text_color)).collect();
     let ctx = app.ctx.clone();
     let cancel = CancelToken::new();
     let token = cancel.clone();
@@ -76,7 +76,7 @@ fn start(app: &GlossaApp, st: &InPlace, target: LangId) -> Result<Pending> {
                 if token.is_cancelled() {
                     return Err(Error::Cancelled);
                 }
-                let items = items_for(&image, &outcome);
+                let items = items_with_colours(&colours, &outcome);
                 Ok(Translated { outcome, items })
             });
             if sender.send(reply).is_ok() {

@@ -24,8 +24,9 @@ the notes of its GitHub release.
   in-place bar, the floating mouse icon and the shortcut picker.
 - Reduced peak memory and per-frame UI work: language list fonts load lazily
   only for visible rows, `lang_combo` is virtualised and cached, Options
-  caches draft themes and appearance styles, and redundant fills, clones and
-  idle polls were removed.
+  caches draft themes and appearance styles, in-place translation drops its
+  CPU copy of the screenshot once uploaded to the GPU, and redundant fills,
+  clones and idle polls were removed.
 
 ### Fixed
 
