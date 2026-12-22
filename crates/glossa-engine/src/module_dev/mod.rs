@@ -122,6 +122,52 @@ pub enum ReloadOutcome {
     Disabled { id: String },
 }
 
+/// The runtime a new module targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TemplateRuntime {
+    #[default]
+    Js,
+    Python,
+}
+
+impl TemplateRuntime {
+    pub const ALL: [TemplateRuntime; 2] = [TemplateRuntime::Js, TemplateRuntime::Python];
+
+    /// The short identifier used in manifests and the CLI (`js` or `python`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TemplateRuntime::Js => "js",
+            TemplateRuntime::Python => "python",
+        }
+    }
+
+    /// Human-readable runtime name.
+    pub fn name(self) -> &'static str {
+        match self {
+            TemplateRuntime::Js => "JavaScript",
+            TemplateRuntime::Python => "Python",
+        }
+    }
+
+    fn entry(self) -> &'static str {
+        match self {
+            TemplateRuntime::Js => "main.js",
+            TemplateRuntime::Python => "main.py",
+        }
+    }
+}
+
+/// Options for scaffolding a new module in the user's modules folder.
+#[derive(Debug, Clone)]
+pub struct NewModuleOptions {
+    pub template: Template,
+    pub runtime: TemplateRuntime,
+    pub name: String,
+    pub id: Option<String>,
+    pub description: Option<String>,
+    pub project_files: bool,
+}
+
 /// What a new module starts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Template {
@@ -142,8 +188,8 @@ impl Template {
         }
     }
 
-    fn files(self) -> &'static [(&'static str, &'static str)] {
-        macro_rules! files {
+    fn files_for(self, runtime: TemplateRuntime) -> &'static [(&'static str, &'static str)] {
+        macro_rules! js_files {
             ($dir:literal) => {
                 &[
                     ("module.toml", include_str!(concat!("templates/", $dir, "/module.toml"))),
@@ -152,10 +198,22 @@ impl Template {
                 ]
             };
         }
-        match self {
-            Template::Translator => files!("translator"),
-            Template::Dictionary => files!("dictionary"),
-            Template::Ocr => files!("ocr"),
+        macro_rules! py_files {
+            ($dir:literal) => {
+                &[
+                    ("module.toml", include_str!(concat!("templates/python/", $dir, "/module.toml"))),
+                    ("main.py", include_str!(concat!("templates/python/", $dir, "/main.py"))),
+                    ("tests/basic.toml", include_str!(concat!("templates/python/", $dir, "/tests/basic.toml"))),
+                ]
+            };
+        }
+        match (runtime, self) {
+            (TemplateRuntime::Js, Template::Translator) => js_files!("translator"),
+            (TemplateRuntime::Js, Template::Dictionary) => js_files!("dictionary"),
+            (TemplateRuntime::Js, Template::Ocr) => js_files!("ocr"),
+            (TemplateRuntime::Python, Template::Translator) => py_files!("translator"),
+            (TemplateRuntime::Python, Template::Dictionary) => py_files!("dictionary"),
+            (TemplateRuntime::Python, Template::Ocr) => py_files!("ocr"),
         }
     }
 }
@@ -262,15 +320,85 @@ pub fn save_module_file(dir: &Path, rel: &str, text: &str) -> Result<()> {
     written.map_err(Error::from)
 }
 
-/// Write `template`'s files into `dir` for a module `id` named `name`,
-/// without loading it (see [`Engine::new_module`] for the usual way).
-pub fn write_template(template: Template, dir: &Path, id: &str, name: &str) -> Result<()> {
+fn escape_toml_string(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn replace_toml_description(text: &str, description: &str) -> String {
+    let escaped = escape_toml_string(description);
+    let mut out = String::with_capacity(text.len() + escaped.len());
+    for line in text.split_inclusive('\n') {
+        if line.starts_with("description = ") {
+            out.push_str(&format!("description = \"{escaped}\""));
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// Write `template`'s files for `runtime` into `dir` for a module `id` named
+/// `name`, without loading it (see [`Engine::new_module_with`] for the usual
+/// way).
+pub fn write_template_for(
+    template: Template,
+    runtime: TemplateRuntime,
+    dir: &Path,
+    id: &str,
+    name: &str,
+    description: Option<&str>,
+) -> Result<()> {
     let display = if name.trim().is_empty() { id.to_owned() } else { name.trim().to_owned() };
-    // The name goes into a TOML string and JavaScript comments.
-    let toml_name = display.replace('\\', "\\\\").replace('"', "\\\"");
-    for (rel, body) in template.files() {
-        let body =
+    let toml_name = escape_toml_string(&display);
+    for (rel, body) in template.files_for(runtime) {
+        let mut body =
             body.replace("{{id}}", id).replace("{{name}}", if rel.ends_with(".toml") { &toml_name } else { &display });
+        if *rel == "module.toml" {
+            if let Some(desc) = description.map(str::trim).filter(|d| !d.is_empty()) {
+                body = replace_toml_description(&body, desc);
+            }
+        }
+        save_module_file(dir, rel, &body)?;
+    }
+    Ok(())
+}
+
+/// Write `template`'s JavaScript files into `dir` for a module `id` named
+/// `name`, without loading it (see [`Engine::new_module`] for the usual way).
+pub fn write_template(template: Template, dir: &Path, id: &str, name: &str) -> Result<()> {
+    write_template_for(template, TemplateRuntime::Js, dir, id, name, None)
+}
+
+/// Write standalone editor and assistant project files into `dir` without
+/// overwriting any file that already exists.
+pub fn write_project_files(dir: &Path, runtime: TemplateRuntime, id: &str, name: &str) -> Result<()> {
+    let display = if name.trim().is_empty() { id.to_owned() } else { name.trim().to_owned() };
+    let toml_name = escape_toml_string(&display);
+    let common: &[(&str, &str)] = &[
+        ("README.md", include_str!("templates/project/README.md")),
+        ("AGENTS.md", include_str!("templates/project/AGENTS.md")),
+        (".gitignore", include_str!("templates/project/gitignore")),
+        (".vscode/tasks.json", include_str!("templates/project/vscode-tasks.json")),
+    ];
+    let specific: &[(&str, &str)] = match runtime {
+        TemplateRuntime::Js => &[
+            ("jsconfig.json", include_str!("templates/project/jsconfig.json")),
+            ("glossa.d.ts", include_str!("templates/project/glossa.d.ts")),
+        ],
+        TemplateRuntime::Python => &[("pyproject.toml", include_str!("templates/project/pyproject.toml"))],
+    };
+    for (rel, body) in common.iter().chain(specific.iter()) {
+        if inside(dir, rel)?.exists() {
+            continue;
+        }
+        let body = body
+            .replace("{{id}}", id)
+            .replace("{{name}}", if rel.ends_with(".toml") { &toml_name } else { &display })
+            .replace("{{runtime}}", runtime.name())
+            .replace("{{entry}}", runtime.entry());
         save_module_file(dir, rel, &body)?;
     }
     Ok(())
@@ -577,19 +705,48 @@ impl Engine {
     /// Make a new module in the user's modules folder from `template`,
     /// named `name`, and load it. Returns its folder.
     pub fn new_module(&self, template: Template, name: &str) -> Result<PathBuf> {
+        self.new_module_with(NewModuleOptions {
+            template,
+            runtime: TemplateRuntime::Js,
+            name: name.to_owned(),
+            id: None,
+            description: None,
+            project_files: false,
+        })
+    }
+
+    /// Make a new module in the user's modules folder with the given options
+    /// (template, runtime, optional id/description, and optional standalone
+    /// project files) and load it. Returns its folder.
+    pub fn new_module_with(&self, opts: NewModuleOptions) -> Result<PathBuf> {
         let user_dir = self.inner.paths.user_module_dir();
-        let base = module_id_for(name);
-        let taken = |id: &str| user_dir.join(id).exists() || self.registry().get(id).is_some();
-        let id = (1..1000)
-            .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
-            .find(|id| !taken(id))
-            .ok_or_else(|| Error::Config(format!("no free folder name for {base:?}")))?;
+        let id = match opts.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(explicit) => {
+                let id = module_id_for(explicit);
+                if user_dir.join(&id).exists() || self.registry().get(&id).is_some() {
+                    return Err(Error::Config(format!("module id {id:?} already exists")));
+                }
+                id
+            }
+            None => {
+                let base = module_id_for(&opts.name);
+                let taken = |id: &str| user_dir.join(id).exists() || self.registry().get(id).is_some();
+                (1..1000)
+                    .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
+                    .find(|id| !taken(id))
+                    .ok_or_else(|| Error::Config(format!("no free folder name for {base:?}")))?
+            }
+        };
         let dir = user_dir.join(&id);
-        write_template(template, &dir, &id, name)?;
+        write_template_for(opts.template, opts.runtime, &dir, &id, &opts.name, opts.description.as_deref())?;
+        if opts.project_files {
+            write_project_files(&dir, opts.runtime, &id, &opts.name)?;
+        }
         // Its author is the user, here and now.
         self.approve_authored(&dir);
         // Loading it is a convenience: a template that cannot load here
-        // (no JavaScript in this build) is still there to edit.
+        // (no JavaScript in this build, or Python not configured) is still
+        // there to edit.
         if let Err(e) = self.reload_module(&dir) {
             tracing::warn!(module = %id, "the new module did not load: {e}");
         }
@@ -799,3 +956,87 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod scaffold_tests {
+    use super::*;
+    use glossa_core::{Config, Paths};
+
+    fn test_engine(name: &str) -> (Engine, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("glossa-moddev-scaffold-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::for_exe_dir(dir.clone(), Some(dir.join("home")));
+        let e = Engine::with_config(paths, Config::default()).unwrap();
+        e.reload_modules();
+        (e, dir)
+    }
+
+    #[test]
+    fn new_module_with_creates_js_and_python_projects() {
+        let (e, root) = test_engine("projects");
+
+        let js_dir = e
+            .new_module_with(NewModuleOptions {
+                template: Template::Translator,
+                runtime: TemplateRuntime::Js,
+                name: "My JS Project".into(),
+                id: Some("my-js-proj".into()),
+                description: Some("Custom JS description.".into()),
+                project_files: true,
+            })
+            .unwrap();
+        assert_eq!(js_dir.file_name().unwrap(), "my-js-proj");
+        for rel in [
+            "module.toml",
+            "main.js",
+            "tests/basic.toml",
+            "README.md",
+            "AGENTS.md",
+            ".gitignore",
+            ".vscode/tasks.json",
+            "jsconfig.json",
+            "glossa.d.ts",
+        ] {
+            assert!(js_dir.join(rel).is_file(), "missing {rel}");
+        }
+        assert!(!js_dir.join("pyproject.toml").exists());
+        let js_manifest = read_module_file(&js_dir, "module.toml").unwrap();
+        assert!(js_manifest.contains("description = \"Custom JS description.\""));
+        assert!(js_manifest.contains("id = \"my-js-proj\""));
+        assert!(e.check_module(&js_dir).iter().all(|p| p.severity != Severity::Error), "{:?}", e.check_module(&js_dir));
+        // Dotfiles (.gitignore, .vscode/tasks.json) stay out of module_files().
+        let listed: Vec<_> = module_files(&js_dir).into_iter().map(|f| f.path).collect();
+        assert!(!listed.iter().any(|p| p.starts_with('.')), "{listed:?}");
+
+        let py_dir = e
+            .new_module_with(NewModuleOptions {
+                template: Template::Dictionary,
+                runtime: TemplateRuntime::Python,
+                name: "My Python Project".into(),
+                id: None,
+                description: None,
+                project_files: true,
+            })
+            .unwrap();
+        assert_eq!(py_dir.file_name().unwrap(), "my-python-project");
+        for rel in [
+            "module.toml",
+            "main.py",
+            "tests/basic.toml",
+            "README.md",
+            "AGENTS.md",
+            ".gitignore",
+            ".vscode/tasks.json",
+            "pyproject.toml",
+        ] {
+            assert!(py_dir.join(rel).is_file(), "missing {rel}");
+        }
+        assert!(!py_dir.join("jsconfig.json").exists());
+        assert!(!py_dir.join("glossa.d.ts").exists());
+        let py_manifest = read_module_file(&py_dir, "module.toml").unwrap();
+        assert!(py_manifest.contains("runtime = \"python\""));
+        assert!(py_manifest.contains("entry = \"main.py\""));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

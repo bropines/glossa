@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "checkJs": false,
+    "allowJs": true
+  },
+  "include": [
+    "*.js",
+    "glossa.d.ts"
+  ]
+}

@@ -1773,6 +1773,9 @@ pub struct ModulesConfig {
     /// `java` for Java modules: the executable or a Java home folder. Empty
     /// looks in `JAVA_HOME`, on `PATH` and in the usual install folders.
     pub java: String,
+    /// Preferred external code editor id ("code", "cursor", "zed", "antigravity", "codium", "windsurf") or command path; empty picks the first installed one.
+    #[serde(default)]
+    pub editor: String,
     /// Load native (shared library) modules at all. They run with the
     /// program's full privileges, so this is a deliberate switch.
     pub allow_native: bool,
@@ -1842,6 +1845,7 @@ impl Default for ModulesConfig {
             dirs: Vec::new(),
             python: "auto".into(),
             java: String::new(),
+            editor: String::new(),
             allow_native: true,
             allow_legacy_scripts: true,
             call_timeout_ms: 30_000,

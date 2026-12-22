@@ -1,0 +1,22 @@
+# Python text recognition. Replace api.example.com with your service, here and
+# in main.py. Reference: docs/modules/ocr-modules.md and sdk/python/README.md.
+capabilities = ["ocr"]
+
+[module]
+id = "{{id}}"
+name = "{{name}}"
+version = "0.1.0"
+api = 1
+runtime = "python"
+entry = "main.py"
+description = "Recognises text through api.example.com."
+idle_timeout_secs = 60
+
+[permissions]
+network = ["api.example.com"]
+
+[[options]]
+key = "api_key"
+type = "secret"
+label = "API key"
+required = true

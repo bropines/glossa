@@ -35,3 +35,20 @@ pub const SHELL: Shell = Shell {
 pub fn open(target: &str) -> std::io::Result<()> {
     std::process::Command::new("open").arg(target).spawn().map(|_| ())
 }
+
+pub fn os_editor_paths(id: &str) -> Vec<std::path::PathBuf> {
+    let app = match id {
+        "antigravity" => "/Applications/Antigravity.app/Contents/Resources/app/bin/antigravity",
+        "cursor" => "/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
+        "code" => "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+        "zed" => "/Applications/Zed.app/Contents/MacOS/cli",
+        "codium" => "/Applications/VSCodium.app/Contents/Resources/app/bin/codium",
+        "windsurf" => "/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf",
+        _ => return Vec::new(),
+    };
+    vec![std::path::PathBuf::from(app)]
+}
+
+pub fn os_launch_editor(command: &str, dir: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new(command).arg(dir).spawn().map(|_| ())
+}

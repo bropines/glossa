@@ -40,6 +40,60 @@ pub fn open(target: &str) -> std::io::Result<()> {
         .map(|_| ())
 }
 
+pub fn os_editor_paths(id: &str) -> Vec<std::path::PathBuf> {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return Vec::new();
+    };
+    let programs = std::path::PathBuf::from(local).join("Programs");
+    let program_files = std::env::var_os("PROGRAMFILES").map(std::path::PathBuf::from);
+    match id {
+        "antigravity" => vec![
+            programs.join("Antigravity").join("bin").join("antigravity.cmd"),
+            programs.join("Antigravity").join("Antigravity.exe"),
+        ],
+        "cursor" => vec![
+            programs.join("cursor").join("resources").join("app").join("bin").join("cursor.cmd"),
+            programs.join("Cursor").join("Cursor.exe"),
+        ],
+        "code" => {
+            let mut paths = vec![programs.join("Microsoft VS Code").join("bin").join("code.cmd")];
+            if let Some(pf) = program_files {
+                paths.push(pf.join("Microsoft VS Code").join("bin").join("code.cmd"));
+            }
+            paths
+        }
+        "zed" => vec![programs.join("Zed").join("Zed.exe")],
+        "codium" => {
+            let mut paths = vec![programs.join("VSCodium").join("bin").join("codium.cmd")];
+            if let Some(pf) = program_files {
+                paths.push(pf.join("VSCodium").join("bin").join("codium.cmd"));
+            }
+            paths
+        }
+        "windsurf" => vec![
+            programs.join("Windsurf").join("bin").join("windsurf.cmd"),
+            programs.join("Windsurf").join("Windsurf.exe"),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+pub fn os_launch_editor(command: &str, dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let lower = command.to_ascii_lowercase();
+    let mut cmd = if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", command]).arg(dir);
+        c
+    } else {
+        let mut c = std::process::Command::new(command);
+        c.arg(dir);
+        c
+    };
+    cmd.creation_flags(CREATE_NO_WINDOW).spawn().map(|_| ())
+}
+
 pub fn supports_admin_login() -> bool {
     use windows::core::w;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};

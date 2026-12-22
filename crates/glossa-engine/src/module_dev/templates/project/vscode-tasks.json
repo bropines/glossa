@@ -1,0 +1,22 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Glossa: Check module",
+      "type": "shell",
+      "command": "glossa-cli module check .",
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Glossa: Test module",
+      "type": "shell",
+      "command": "glossa-cli module test .",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+# A Python translator. Replace api.example.com with your service, here and in
+# main.py, and describe its settings under [[options]].
+# Reference: docs/modules/README.md and sdk/python/README.md.
+capabilities = ["translate"]
+
+[module]
+id = "{{id}}"
+name = "{{name}}"
+version = "0.1.0"
+api = 1
+runtime = "python"
+entry = "main.py"
+max_input_chars = 5000
+description = "Translates through api.example.com."
+idle_timeout_secs = 60
+
+[permissions]
+network = ["api.example.com"]
+
+[[options]]
+key = "api_key"
+type = "secret"
+label = "API key"
+required = true

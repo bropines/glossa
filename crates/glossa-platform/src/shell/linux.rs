@@ -33,3 +33,24 @@ pub const SHELL: Shell = Shell {
 pub fn open(target: &str) -> std::io::Result<()> {
     std::process::Command::new("xdg-open").arg(target).spawn().map(|_| ())
 }
+
+pub fn os_editor_paths(id: &str) -> Vec<std::path::PathBuf> {
+    let Some(home) = std::env::var_os("HOME") else {
+        return Vec::new();
+    };
+    let local_bin = std::path::PathBuf::from(home).join(".local").join("bin");
+    let names: &[&str] = match id {
+        "antigravity" => &["antigravity", "agy"],
+        "cursor" => &["cursor"],
+        "code" => &["code"],
+        "zed" => &["zed"],
+        "codium" => &["codium"],
+        "windsurf" => &["windsurf"],
+        _ => return Vec::new(),
+    };
+    names.iter().map(|n| local_bin.join(n)).collect()
+}
+
+pub fn os_launch_editor(command: &str, dir: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new(command).arg(dir).spawn().map(|_| ())
+}

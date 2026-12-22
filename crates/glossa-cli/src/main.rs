@@ -78,6 +78,9 @@ COMMANDS
     speak      [-l LANG] [--slow] -o OUT.mp3 TEXT…
     services   [-c CAPABILITY]        translate | dictionary | listen | ocr | detect_language
     modules                           what loaded, what failed and why
+    module new <translator|dictionary|ocr> <name> [--runtime js|python] [--id ID] [--no-project]
+                                      create a new module in your modules folder with starter code,
+                                      tests and standalone project files (--no-project omits them)
     module test [--live|--record] [--case NAME] [--set-from-env KEY=VAR] [--set KEY=VALUE]
                 [--timeout SECS] [--strict] [--require-runtimes] [--ignore-recordings] [--download] DIR…
                                       check a module folder (or every module below DIR), load it
@@ -187,6 +190,8 @@ const VALUED: &[&str] = &[
     "--action",
     "--item",
     "--detect",
+    "--runtime",
+    "--id",
 ];
 
 /// Flags that take no value.
@@ -216,6 +221,7 @@ const SWITCHES: &[&str] = &[
     "--force",
     "--open",
     "--offline",
+    "--no-project",
 ];
 
 /// Flags every command takes.
@@ -268,6 +274,9 @@ fn command_flags(command: &str) -> Option<&'static [&'static str]> {
             "--action",
             "--item",
             "--open",
+            "--runtime",
+            "--id",
+            "--no-project",
         ],
         "modules" | "assets" | "python" | "import-classic" | "theme" | "locale" | "config" | "serve" | "action"
         | "doctor" | "update" | "" | "help" | "version" => &[],
@@ -873,6 +882,57 @@ fn module_panel(args: &Args) -> Result<(), Fail> {
     Ok(())
 }
 
+/// `module new <translator|dictionary|ocr> <name> [--runtime js|python] [--id ID] [--no-project]`:
+/// scaffold a new module in the user's modules folder.
+fn module_new(args: &Args) -> Result<(), Fail> {
+    use glossa_engine::module_dev::{NewModuleOptions, Template, TemplateRuntime};
+    let (Some(kind), Some(name)) = (args.rest.get(1), args.rest.get(2)) else {
+        return Err(Fail::Usage(
+            "module new <translator|dictionary|ocr> <name> [--runtime js|python] [--id ID] [--no-project]".into(),
+        ));
+    };
+    let template = match kind.as_str() {
+        "translator" => Template::Translator,
+        "dictionary" => Template::Dictionary,
+        "ocr" => Template::Ocr,
+        other => {
+            return Err(Fail::Usage(format!("unknown module template {other:?}; use translator, dictionary or ocr")));
+        }
+    };
+    let runtime = match args.flag(&["--runtime"]) {
+        None | Some("js") => TemplateRuntime::Js,
+        Some("python") | Some("py") => TemplateRuntime::Python,
+        Some(other) => {
+            return Err(Fail::Usage(format!("unknown runtime {other:?}; use js or python")));
+        }
+    };
+    let e = engine(args)?;
+    let dir = e.new_module_with(NewModuleOptions {
+        template,
+        runtime,
+        name: name.clone(),
+        id: args.flag(&["--id"]).map(str::to_owned),
+        description: None,
+        project_files: !args.has(&["--no-project"]),
+    })?;
+    if args.json {
+        let id = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        out!(
+            "{}",
+            json!({
+                "id": id,
+                "path": dir.display().to_string(),
+                "template": template.name(),
+                "runtime": runtime.as_str(),
+                "project_files": !args.has(&["--no-project"]),
+            })
+        );
+    } else {
+        out!("{}", dir.display());
+    }
+    Ok(())
+}
+
 /// `module test` / `module check`: the module test harness
 /// (`glossa-module-test`). Needs no data folder, so it runs the same on a
 /// developer's machine and in CI.
@@ -880,6 +940,7 @@ fn module_command(args: &Args) -> Result<(), Fail> {
     use glossa_module_test::{Network, Settings, Status};
     let sub = args.rest.first().map(String::as_str).unwrap_or("");
     let check_only = match sub {
+        "new" => return module_new(args),
         "test" => false,
         "check" => true,
         "action" => return module_action(args),
@@ -888,14 +949,14 @@ fn module_command(args: &Args) -> Result<(), Fail> {
         "panel" | "panels" => return module_panel(args),
         "" => {
             return Err(Fail::Usage(
-                "module test DIR…, module check DIR…, module action ID ACTION, module panel [ID/PANEL], \
+                "module new, module test DIR…, module check DIR…, module action ID ACTION, module panel [ID/PANEL], \
                  module pending, module approve ID, module revoke ID, module decline ID or module remove ID"
                     .into(),
             ))
         }
         other => {
             return Err(Fail::Usage(format!(
-                "unknown module command {other:?}; use test, check, action, panel, pending, approve, revoke, decline or remove"
+                "unknown module command {other:?}; use new, test, check, action, panel, pending, approve, revoke, decline or remove"
             )))
         }
     };

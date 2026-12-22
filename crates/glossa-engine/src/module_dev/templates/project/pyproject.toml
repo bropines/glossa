@@ -1,0 +1,6 @@
+[project]
+name = "{{id}}"
+version = "0.1.0"
+description = "A Glossa Python module: {{name}}"
+requires-python = ">=3.8"
+dependencies = []

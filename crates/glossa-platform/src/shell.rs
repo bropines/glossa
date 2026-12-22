@@ -270,6 +270,104 @@ pub fn open(target: &str) -> std::io::Result<()> {
     imp::open(target)
 }
 
+/// An installed code editor discovered on this system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditorInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub command: String,
+}
+
+const KNOWN_EDITORS: &[(&str, &str, &[&str])] = &[
+    ("antigravity", "Antigravity", &["antigravity", "agy"]),
+    ("cursor", "Cursor", &["cursor"]),
+    ("code", "VS Code", &["code"]),
+    ("zed", "Zed", &["zed"]),
+    ("codium", "VSCodium", &["codium"]),
+    ("windsurf", "Windsurf", &["windsurf"]),
+];
+
+#[cfg(unix)]
+fn is_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &std::path::Path) -> bool {
+    path.is_file()
+}
+
+fn find_in_path(name: &str) -> Option<std::path::PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        #[cfg(windows)]
+        {
+            let direct = dir.join(name);
+            if direct.extension().is_some() && is_executable(&direct) {
+                return Some(direct);
+            }
+            for ext in [".cmd", ".exe", ".bat"] {
+                let candidate = dir.join(format!("{name}{ext}"));
+                if is_executable(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let candidate = dir.join(name);
+            if is_executable(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Detect known code editors available on `PATH` or in standard install locations.
+pub fn detect_editors() -> Vec<EditorInfo> {
+    let mut found = Vec::new();
+    for &(id, name, cmds) in KNOWN_EDITORS {
+        let path = cmds
+            .iter()
+            .find_map(|cmd| find_in_path(cmd))
+            .or_else(|| imp::os_editor_paths(id).into_iter().find(|p| is_executable(p)));
+        if let Some(path) = path {
+            found.push(EditorInfo { id, name, command: path.to_string_lossy().into_owned() });
+        }
+    }
+    found
+}
+
+/// Launch a code editor detached on `dir`.
+///
+/// If `preferred` is non-empty, it matches a known editor id first, then falls
+/// back to treating `preferred` as an executable path or command name on `PATH`.
+/// If `preferred` is empty, the first detected editor is launched.
+pub fn open_in_editor(preferred: &str, dir: &std::path::Path) -> std::io::Result<()> {
+    let trimmed = preferred.trim();
+    let cmd = if trimmed.is_empty() {
+        detect_editors()
+            .into_iter()
+            .next()
+            .map(|e| e.command)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no code editor found"))?
+    } else if let Some(editor) = detect_editors().into_iter().find(|e| e.id.eq_ignore_ascii_case(trimmed)) {
+        editor.command
+    } else {
+        let path = std::path::Path::new(trimmed);
+        if is_executable(path) {
+            trimmed.to_owned()
+        } else if let Some(found) = find_in_path(trimmed) {
+            found.to_string_lossy().into_owned()
+        } else {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("code editor not found: {trimmed}")));
+        }
+    };
+    imp::os_launch_editor(&cmd, dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +420,11 @@ mod tests {
                 assert!(glossa_core::locale::STRINGS.iter().any(|(k, _, _)| *k == key), "{key} is not in the locale");
             }
         }
+    }
+
+    #[test]
+    fn open_in_editor_returns_not_found_for_missing_command() {
+        let err = open_in_editor("glossa-nonexistent-editor-binary-xyz", std::path::Path::new(".")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     }
 }
