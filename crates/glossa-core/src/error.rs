@@ -9,7 +9,10 @@ use crate::lang::LangId;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, thiserror::Error)]
+// The alias keeps serde from borrowing these names from the input buffer.
+type CapabilityName = &'static str;
+
+#[derive(Debug, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum Error {
     /// Nothing to work with: the selection or the clipboard was empty.
     #[error("no text to translate")]
@@ -17,7 +20,11 @@ pub enum Error {
 
     /// The provider was asked for something it never claimed to do.
     #[error("{provider} does not support {capability}")]
-    Unsupported { provider: String, capability: &'static str },
+    Unsupported {
+        provider: String,
+        #[serde(deserialize_with = "capability_name")]
+        capability: CapabilityName,
+    },
 
     /// The provider works, but not for this language.
     /// `detail` is what the provider itself said about it, when it said
@@ -112,7 +119,7 @@ pub enum Error {
 
     /// Nothing installed can do the job at all.
     #[error("no provider available for {0}")]
-    NoProvider(&'static str),
+    NoProvider(#[serde(deserialize_with = "capability_name")] CapabilityName),
 
     /// OCR ran and found no text.
     #[error("no text found in the image")]
@@ -133,9 +140,11 @@ pub enum Error {
     FileNotFound(String),
 
     #[error("i/o error: {0}")]
+    #[serde(skip)]
     Io(#[from] std::io::Error),
 
     #[error("json error: {0}")]
+    #[serde(skip)]
     Json(#[from] serde_json::Error),
 
     /// The platform refused: no clipboard, no screen, no hotkey registration.
@@ -158,9 +167,28 @@ pub enum Error {
     Internal(String),
 }
 
+/// Only the built-in capability names have static storage. Never intern
+/// arbitrary text received from a provider or across the desktop pipe.
+fn capability_name<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<&'static str, D::Error> {
+    let name = <String as serde::Deserialize>::deserialize(d)?;
+    Ok([
+        "translation",
+        "text recognition",
+        "speech",
+        "dictionary lookup",
+        "language detection",
+        "text recognition outside Windows",
+        "text recognition outside macOS",
+        "speech on this platform",
+    ]
+    .into_iter()
+    .find(|item| *item == name)
+    .unwrap_or("this operation"))
+}
+
 /// A place in a module's source: a file relative to its folder, 1-based line
 /// and column (0 when unknown).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SourcePlace {
     pub file: String,
     pub line: u32,

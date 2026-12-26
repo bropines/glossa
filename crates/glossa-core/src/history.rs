@@ -338,6 +338,19 @@ impl History {
         changed
     }
 
+    /// A cooperating process explicitly reported a save. Honour its deletions
+    /// too, except where there is a new, unsaved result or favourite here.
+    /// Keep local ids stable for any history window already on screen.
+    pub fn adopt_peer(&mut self, saved: History) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|entry| {
+            saved.synced.0.contains_key(&entry.source)
+                || self.synced.0.get(&entry.source).is_none_or(|&old| old != fingerprint(entry))
+        });
+        let removed = self.entries.len() != before;
+        self.adopt_saved(saved) || removed
+    }
+
     /// Take in what `disk` (the file as it is now) has that the file did
     /// not have when it was last seen. Returns whether anything changed.
     fn merge_from(&mut self, disk: History) -> bool {

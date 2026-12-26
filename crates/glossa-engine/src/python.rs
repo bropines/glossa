@@ -77,7 +77,7 @@ pub struct ModulePython {
 
 /// A background install the engine keeps track of.
 pub(crate) struct PythonJob {
-    state: Arc<Mutex<AssetJobState>>,
+    pub(super) state: Arc<Mutex<AssetJobState>>,
     cancel: CancelToken,
 }
 

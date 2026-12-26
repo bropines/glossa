@@ -31,7 +31,7 @@ use glossa_modules::{CancelToken, Host, OptionValues, Provider, Registry};
 use glossa_net::Http;
 
 /// Knobs for one translation.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct TranslateOptions {
     /// Use this provider first instead of the active tab.
     pub provider: Option<String>,
@@ -42,6 +42,7 @@ pub struct TranslateOptions {
     /// Extra instructions for LLM providers.
     pub style: Option<String>,
     /// Report the translation so far while a streaming provider writes it.
+    #[serde(skip)]
     pub progress: Option<Progress>,
 }
 
@@ -62,7 +63,7 @@ impl std::fmt::Debug for Progress {
 }
 
 /// The result, with everything the UI wants to show about how it was made.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TranslationOutcome {
     pub translation: Translation,
     /// The direction actually used, after detection.

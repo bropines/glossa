@@ -25,7 +25,9 @@ pub mod panels;
 pub mod pipeline;
 pub mod presets;
 pub mod python;
+mod remote;
 pub mod server;
+mod sync_ui;
 pub mod trust;
 pub mod update;
 
@@ -192,7 +194,7 @@ impl OcrOutcome {
 }
 
 /// How to recognise: see [`Engine::recognize_async_with`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RecognizeOptions {
     /// The language in the picture; `AUTO` lets the provider decide.
     pub lang: LangId,
@@ -291,6 +293,7 @@ pub struct ImportReport {
 type Waker = Arc<dyn Fn() + Send + Sync>;
 
 struct Inner {
+    remote: remote::Jobs,
     paths: Paths,
     config: RwLock<Config>,
     registry: RwLock<Arc<Registry>>,
@@ -303,6 +306,7 @@ struct Inner {
     /// What changed since the histories were last written, and whether a
     /// worker is on its way to write them (see [`Engine::history_touched`]).
     saver: Mutex<Saver>,
+    peer: RwLock<Option<sync_ui::Notifier>>,
     /// How long after a change the histories are written.
     save_delay: Mutex<Duration>,
     /// One writer of `history.json` at a time in this process.
@@ -569,6 +573,7 @@ impl Engine {
             history_writable: AtomicBool::new(history_writable),
             dictionary_history: Mutex::new(dictionary_history),
             saver: Mutex::new(Saver::default()),
+            peer: RwLock::new(None),
             save_delay: Mutex::new(HISTORY_SAVE_DELAY),
             history_io: Mutex::new(()),
             damaged_config: Mutex::new(damaged),
@@ -583,6 +588,7 @@ impl Engine {
             subscribers: Mutex::new(Vec::new()),
             waker: RwLock::new(None),
             slots: Mutex::new(HashMap::new()),
+            remote: remote::Jobs::default(),
             next_job: AtomicU64::new(1),
             last_spoken: Mutex::new(None),
             builtins,
@@ -673,6 +679,11 @@ impl Engine {
             (before, after, http)
         };
         self.write_config(&after)?;
+        self.apply_config_changes(before, after, http, true);
+        Ok(())
+    }
+
+    fn apply_config_changes(&self, before: Config, after: Config, http: Option<HttpClient>, local: bool) {
         if let Some(http) = http {
             *self.inner.http.write() = Arc::new(http);
         }
@@ -683,7 +694,7 @@ impl Engine {
             || before.dictionary.offline != after.dictionary.offline
             || before.network.offline_only != after.network.offline_only
         {
-            self.reload_modules();
+            self.scan_modules(local);
         }
         if before.classic != after.classic || before.appearance.theme != after.appearance.theme {
             self.reload_themes();
@@ -705,7 +716,6 @@ impl Engine {
             self.inner.history.lock().set_max_entries(after.history.max_entries);
         }
         self.emit(Event::ConfigChanged);
-        Ok(())
     }
 
     /// Save the settings as they are (window positions, pane contents).
@@ -734,7 +744,9 @@ impl Engine {
         for e in errors {
             tracing::warn!("keychain: {e}; kept in the settings file instead");
         }
-        out.save(&file)
+        out.save(&file)?;
+        self.notify_peer("config");
+        Ok(())
     }
 
     /// Every place in `cfg` known now to hold a secret: the loaded
@@ -852,6 +864,11 @@ impl Engine {
     }
 
     pub fn reload_modules(&self) {
+        self.scan_modules(true);
+        self.notify_peer("modules");
+    }
+
+    fn scan_modules(&self, local: bool) {
         let started = Instant::now();
         let cfg = self.config();
         let paths = &self.inner.paths;
@@ -912,11 +929,14 @@ impl Engine {
         }
         *self.inner.modules.write() =
             ModuleStatus { loaded: report.loaded, failed: report.failed, skipped: report.skipped };
-        if !cfg.modules.trust_initialised {
-            self.initialise_trust();
+        // Only the process initiating a rescan may change the profile.
+        if local {
+            if !cfg.modules.trust_initialised {
+                self.initialise_trust();
+            }
+            self.bind_grants();
+            self.adopt_providers();
         }
-        self.bind_grants();
-        self.adopt_providers();
         self.emit(Event::ModulesReloaded);
     }
 
@@ -1386,7 +1406,20 @@ impl Engine {
 
     /// Translate, blocking the caller.
     pub fn translate(&self, text: &str, pair: LangPair, opts: &TranslateOptions) -> Result<TranslationOutcome> {
-        self.with_pipeline(&CancelToken::new(), |p| p.translate(text, pair, opts))
+        self.translate_with(text, pair, opts, &CancelToken::new())
+    }
+
+    fn translate_with(
+        &self,
+        text: &str,
+        pair: LangPair,
+        opts: &TranslateOptions,
+        cancel: &CancelToken,
+    ) -> Result<TranslationOutcome> {
+        if let Some(client) = self.inner.remote.client.get() {
+            return client.translate(text, pair, opts, cancel);
+        }
+        self.with_pipeline(cancel, |p| p.translate(text, pair, opts))
     }
 
     /// Translate on a worker; the result arrives as [`Event::Translated`].
@@ -1405,8 +1438,7 @@ impl Engine {
         self.spawn_or(
             "translate",
             move || {
-                let result =
-                    catch_panic("translation", || me.with_pipeline(&cancel, |p| p.translate(&text, pair, &opts)));
+                let result = catch_panic("translation", || me.translate_with(&text, pair, &opts, &cancel));
                 if cancel.is_cancelled() || !me.current(slot, job) {
                     return;
                 }
@@ -1421,6 +1453,9 @@ impl Engine {
     }
 
     pub fn detect(&self, text: &str) -> Result<Detection> {
+        if let Some(client) = self.inner.remote.client.get() {
+            return client.detect(text);
+        }
         self.with_pipeline(&CancelToken::new(), |p| {
             let prepared = p.prepare(text)?;
             p.detect(&prepared, None)
@@ -1434,6 +1469,9 @@ impl Engine {
     }
 
     fn lookup(&self, text: &str, pair: LangPair, provider: Option<&str>, cancel: &CancelToken) -> Result<Article> {
+        if let Some(client) = self.inner.remote.client.get() {
+            return client.lookup(text, pair, provider, cancel);
+        }
         let cfg = self.config();
         self.with_pipeline(cancel, |p| {
             let text = p.prepare(text)?;
@@ -1508,6 +1546,9 @@ impl Engine {
     /// come (the region overlay just opened), on a worker thread. Returns at
     /// once; does nothing for engines without a slow first call.
     pub fn warm_up_ocr(&self) {
+        if let Some(client) = self.inner.remote.client.get() {
+            return client.warm_up();
+        }
         let Some(provider) = self.registry().get(&self.config().ocr.provider) else { return };
         // Warming up may open a connection (Lens does).
         if self.with_pipeline(&CancelToken::new(), |p| p.offline_refusal(provider.as_ref())).is_some() {
@@ -1588,6 +1629,9 @@ impl Engine {
     }
 
     fn recognize_with(&self, image: Vec<u8>, opts: &RecognizeOptions, cancel: &CancelToken) -> Result<OcrOutcome> {
+        if let Some(client) = self.inner.remote.client.get() {
+            return client.recognize(image, opts, cancel);
+        }
         let cfg = self.config();
         if let Some(dir) = &cfg.ocr.save_image_dir {
             let name = ocr_image_name(glossa_core::now_unix());
@@ -1793,7 +1837,7 @@ impl Engine {
         }
         let opts = TranslateOptions::default();
         let joined = ocr::batch(texts);
-        let mut whole = self.with_pipeline(cancel, |p| p.translate(&joined, pair, &opts))?;
+        let mut whole = self.translate_with(&joined, pair, &opts, cancel)?;
         if let Some(parts) = ocr::unbatch(&whole.translation.text, texts.len()) {
             return Ok((parts, whole));
         }
@@ -1806,7 +1850,7 @@ impl Engine {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            let out = self.with_pipeline(cancel, |p| p.translate(t, pair, &opts))?;
+            let out = self.translate_with(t, pair, &opts, cancel)?;
             parts.push(out.translation.text);
         }
         whole.translation.text = parts.join("\n\n");
@@ -1854,6 +1898,9 @@ impl Engine {
     }
 
     fn speak_with(&self, text: &str, lang: LangId, slow: Option<bool>, cancel: &CancelToken) -> Result<Audio> {
+        if let Some(client) = self.inner.remote.client.get() {
+            return client.speak(text, lang, slow, cancel);
+        }
         let cfg = self.config();
         let text = text.trim();
         if text.is_empty() {
@@ -1964,15 +2011,20 @@ impl Engine {
         if self.inner.history.lock().adopt_saved(copy) {
             self.emit(Event::HistoryChanged);
         }
+        drop(_one_writer);
+        self.notify_peer("history");
         Ok(())
     }
 
     /// Write the dictionary's recent words now.
     fn save_dictionary_history(&self) -> Result<()> {
+        let _one_writer = self.inner.history_io.lock();
         self.inner.saver.lock().dictionary = false;
         let words = self.dictionary_history();
         let json = serde_json::to_vec(&words)?;
         glossa_core::fsio::write_atomic(&self.inner.paths.dictionary_history_file(), &json)?;
+        drop(_one_writer);
+        self.notify_peer("history");
         Ok(())
     }
 
@@ -2609,7 +2661,7 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct MemoryKeychain(Mutex<HashMap<String, String>>);
+    pub(super) struct MemoryKeychain(Mutex<HashMap<String, String>>);
 
     impl SecretStore for MemoryKeychain {
         fn name(&self) -> &'static str {

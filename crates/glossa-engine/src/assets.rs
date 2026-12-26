@@ -47,7 +47,7 @@ pub struct AssetJobState {
 
 /// A background download the engine keeps track of.
 pub(crate) struct AssetJob {
-    state: Arc<Mutex<AssetJobState>>,
+    pub(super) state: Arc<Mutex<AssetJobState>>,
     cancel: CancelToken,
 }
 

@@ -503,6 +503,8 @@ impl Engine {
             // Not worth a message to the user: the cost is one more check
             // after the next start.
             tracing::warn!("could not write {}: {e}", path.display());
+        } else {
+            self.notify_peer("updates");
         }
     }
 }

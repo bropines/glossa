@@ -63,7 +63,7 @@ fn joins_without_space(before: &str, after: &str) -> bool {
 
 /// One translated stretch of the picture: a paragraph, as an in-place view
 /// paints it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
 pub struct TranslatedBlock {
     /// What was read there.
     pub source: String,
@@ -75,11 +75,11 @@ pub struct TranslatedBlock {
     /// Line by line, when the translator set the translation on the source
     /// lines (Lens does); empty when the paragraph is to be reflowed into
     /// `bounds`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<TranslatedLine>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
 pub struct TranslatedLine {
     pub text: String,
     pub bounds: Rect,
