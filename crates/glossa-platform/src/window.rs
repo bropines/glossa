@@ -276,6 +276,16 @@ pub fn set_in_app_switcher(shown: bool) {
     let _ = shown;
 }
 
+/// Check a borderless popup after its first presentation. On Windows a
+/// reused viewport can remain hidden or land outside the desktop after a
+/// monitor change. Other compositors control visibility themselves.
+pub fn check_popup(title: &str) {
+    #[cfg(windows)]
+    win::check_popup(title);
+    #[cfg(not(windows))]
+    let _ = title;
+}
+
 /// One of this program's windows by its exact title, visible or not: a
 /// Win32 `HWND` on Windows, a pointer to the `NSWindow` on macOS (for
 /// [`crate::backdrop::apply_hwnd_with`]). For the windows egui creates

@@ -326,3 +326,60 @@ pub fn show_without_activating(hwnd: isize) -> bool {
     }
     true
 }
+
+/// Inspect the real HWND after winit had a chance to show it. Only correct
+/// a hidden window or an inaccessible header. Never take keyboard focus.
+pub fn check_popup(title: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, IsWindowVisible, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    let Some(handle) = own_window_by_title(title) else {
+        tracing::debug!("popup has no native window on the UI thread");
+        return;
+    };
+    let hwnd = HWND(handle as *mut core::ffi::c_void);
+    let mut rect = RECT::default();
+    // SAFETY: hwnd belongs to this UI thread, and rect is a valid out parameter.
+    let visible = unsafe {
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return;
+        }
+        IsWindowVisible(hwnd).as_bool()
+    };
+    tracing::debug!(
+        visible,
+        left = rect.left,
+        top = rect.top,
+        right = rect.right,
+        bottom = rect.bottom,
+        "popup native geometry"
+    );
+    let screens = monitors();
+    let reachable = screens.iter().any(|m| {
+        let r = if m.work_area.is_empty() { m.bounds() } else { m.work_area };
+        let overlap = (rect.right as f32).min(r.x + r.width) - (rect.left as f32).max(r.x);
+        overlap >= 48.0 && rect.top as f32 >= r.y - 8.0 && rect.top as f32 + 24.0 <= r.y + r.height
+    });
+    if !reachable && !screens.is_empty() {
+        let (cx, cy) = cursor_position().unwrap_or_default();
+        let anchor = Rect::new(cx as f32, cy as f32, 0., 0.);
+        let size = ((rect.right - rect.left) as f32, (rect.bottom - rect.top) as f32);
+        let (x, y) = super::place_popup(anchor, size, &screens);
+        // SAFETY: repositions our own window on this thread without activation.
+        let moved = unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                x.round() as i32,
+                y.round() as i32,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE,
+            )
+        };
+        tracing::debug!(?moved, x, y, "repositioning inaccessible popup");
+    }
+    if !visible {
+        show_without_activating(handle);
+    }
+}

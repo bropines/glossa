@@ -20,6 +20,8 @@ use egui::{vec2, Color32, RichText, Sense};
 use glossa_core::{Action, Capabilities, Error, LangId, LangPair};
 use glossa_engine::{Slot, TranslateOptions, TranslationOutcome};
 
+use glossa_platform::window::Monitor;
+
 use crate::app::GlossaApp;
 use crate::icons::{self, Icon};
 
@@ -37,6 +39,10 @@ pub struct PopupState {
     pub service: String,
     /// Screen position of the window's top-left, in points.
     pub pos: egui::Pos2,
+    screen: Option<Monitor>,
+    checked_at: Instant,
+    first_frame: bool,
+    check_native: Option<Instant>,
     pub size: egui::Vec2,
     /// The size the window is created with. Later sizes go to the window as
     /// commands only: the builder is rebuilt every frame, and egui turns any
@@ -95,7 +101,7 @@ pub fn open(app: &mut GlossaApp, text: String, cursor: Option<(i32, i32)>) {
     }
     app.fonts.ensure(&app.ctx, &text);
     let service = popup_service(app);
-    let (pos, cursor_px) = anchor(app, cursor);
+    let (pos, cursor_px, screen, initial) = anchor(app, cursor, None);
     let min_w = app.cfg.appearance.popup.min_width;
     let pair = popup_pair(app);
     let job = translate(app, &text, &service, pair);
@@ -116,7 +122,7 @@ pub fn open(app: &mut GlossaApp, text: String, cursor: Option<(i32, i32)>) {
         main_visible = app.main_visible,
         activate_on_open = app.cfg.appearance.popup.activate_on_open,
         auto_position = app.cfg.appearance.popup.auto_position,
-        "popup opened"
+        "popup requested"
     );
     app.popup = Some(PopupState {
         source: text,
@@ -127,8 +133,12 @@ pub fn open(app: &mut GlossaApp, text: String, cursor: Option<(i32, i32)>) {
         partial: None,
         service,
         pos,
-        size: vec2(min_w, 60.0),
-        created_size: vec2(min_w, 60.0),
+        screen,
+        checked_at: now,
+        first_frame: true,
+        check_native: None,
+        size: initial,
+        created_size: initial,
         pinned: false,
         cursor_px,
         moved: false,
@@ -152,11 +162,9 @@ pub fn show_text(app: &mut GlossaApp, source: String, outcome: Option<Arc<Transl
         app.fonts.ensure(&app.ctx, &o.translation.text);
     }
     let now = Instant::now();
-    let keep_pos = app.popup.as_ref().filter(|p| p.from_ocr).map(|p| (p.pos, p.pinned, None));
-    let (pos, pinned, cursor_px) = keep_pos.unwrap_or_else(|| {
-        let (pos, cursor_px) = anchor(app, Some(near));
-        (pos, false, cursor_px)
-    });
+    let keep = app.popup.as_ref().filter(|p| p.from_ocr);
+    let pinned = keep.is_some_and(|p| p.pinned);
+    let (pos, cursor_px, screen, initial) = anchor(app, Some(near), keep.map(|p| p.pos));
     // A language list left open by the last popup goes with it.
     crate::dropdown::close(&app.ctx, target_menu_id());
     app.popup = Some(PopupState {
@@ -168,8 +176,12 @@ pub fn show_text(app: &mut GlossaApp, source: String, outcome: Option<Arc<Transl
         service: outcome.as_ref().map(|o| o.translation.provider_id.clone()).unwrap_or_default(),
         outcome,
         pos,
-        size: vec2(app.cfg.appearance.popup.min_width, 60.0),
-        created_size: vec2(app.cfg.appearance.popup.min_width, 60.0),
+        screen,
+        checked_at: now,
+        first_frame: true,
+        check_native: None,
+        size: initial,
+        created_size: initial,
         pinned,
         cursor_px,
         moved: false,
@@ -212,15 +224,67 @@ fn translate(app: &mut GlossaApp, text: &str, service: &str, pair: LangPair) -> 
 /// With "auto position" on: pointer + 15 px, flipped to the other side of the
 /// pointer near the screen's edges once its size is known. Off: where the
 /// user last left it, if they ever moved it.
-fn anchor(app: &GlossaApp, cursor: Option<(i32, i32)>) -> (egui::Pos2, Option<(i32, i32)>) {
-    if !app.cfg.appearance.popup.auto_position {
-        if let Some(g) = app.cfg.windows.get(REMEMBERED) {
-            return (egui::pos2(g.x, g.y), None);
+fn anchor(
+    app: &GlossaApp,
+    cursor: Option<(i32, i32)>,
+    keep: Option<egui::Pos2>,
+) -> (egui::Pos2, Option<(i32, i32)>, Option<Monitor>, egui::Vec2) {
+    let saved = keep.or_else(|| {
+        if app.cfg.appearance.popup.auto_position {
+            return None;
         }
+        app.cfg.windows.get(REMEMBERED).map(|g| egui::pos2(g.x, g.y))
+    });
+    let cursor = cursor.or_else(glossa_platform::window::cursor_position).unwrap_or((200, 200));
+    let initial = remembered_size(app).unwrap_or_else(|| vec2(app.cfg.appearance.popup.min_width, 60.0));
+    if app.native_wayland() {
+        return (egui::Pos2::ZERO, None, None, initial.max(MIN_SIZE));
     }
-    let (x, y) = cursor.or_else(glossa_platform::window::cursor_position).unwrap_or((200, 200));
-    let scale = scale_at(x, y);
-    (egui::pos2((x as f32 + 15.0 * scale) / scale, (y as f32 + 15.0 * scale) / scale), Some((x, y)))
+    placement(&glossa_platform::window::monitors(), saved, cursor, initial)
+}
+
+fn work(m: Monitor) -> egui::Rect {
+    let r = if m.work_area.is_empty() { m.bounds() } else { m.work_area };
+    let scale = m.desktop_scale();
+    egui::Rect::from_min_size(egui::pos2(r.x / scale, r.y / scale), vec2(r.width, r.height) / scale)
+}
+
+/// Saved origins use the old window's logical units. An unplugged monitor,
+/// a DPI change or a gap in the desktop must never strand the title bar.
+fn placement(
+    monitors: &[Monitor],
+    saved: Option<egui::Pos2>,
+    cursor: (i32, i32),
+    initial: egui::Vec2,
+) -> (egui::Pos2, Option<(i32, i32)>, Option<Monitor>, egui::Vec2) {
+    let saved = saved.filter(|p| p.is_finite());
+    let restored = saved.and_then(|p| {
+        monitors.iter().find(|m| {
+            let scale = m.desktop_scale();
+            m.contains(p.x * scale, p.y * scale)
+        })
+    });
+    let screen = restored
+        .or_else(|| monitors.iter().find(|m| m.contains(cursor.0 as f32, cursor.1 as f32)))
+        .or_else(|| monitors.iter().find(|m| m.is_primary))
+        .or_else(|| monitors.first())
+        .copied();
+    let size = initial.min(screen.map_or(egui::Vec2::INFINITY, |m| work(m).size().floor())).max(MIN_SIZE);
+    let point = restored.is_none().then_some(cursor);
+    let pos = placed(screen, point, saved.unwrap_or_default(), size);
+    (pos, point, screen, size)
+}
+
+fn placed(screen: Option<Monitor>, cursor: Option<(i32, i32)>, pos: egui::Pos2, size: egui::Vec2) -> egui::Pos2 {
+    if let Some((x, y)) = cursor {
+        let scale = screen.map_or(1.0, |m| m.desktop_scale());
+        let anchor = glossa_core::ocr::Rect::new(x as f32, y as f32, 15.0 * scale, 15.0 * scale);
+        // Keep the pointer's monitor even when the offset crosses the seam.
+        let (x, y) = glossa_platform::window::place_popup(anchor, (size.x * scale, size.y * scale), screen.as_slice());
+        return egui::pos2(x / scale, y / scale);
+    }
+    let Some(area) = screen.map(work) else { return pos };
+    pos.max(area.min).min((area.max - size).max(area.min))
 }
 
 /// The key in `config.windows` for where the user last put the popup.
@@ -230,24 +294,6 @@ const REMEMBERED_SIZE: &str = "popup-size";
 
 fn remembered_size(app: &GlossaApp) -> Option<egui::Vec2> {
     app.cfg.windows.get(REMEMBERED_SIZE).map(|g| vec2(g.width, g.height)).filter(|s| s.x >= 120.0 && s.y >= 40.0)
-}
-
-fn scale_at(x: i32, y: i32) -> f32 {
-    glossa_platform::window::monitor_at(x, y).map(|m| m.desktop_scale()).unwrap_or(1.0)
-}
-
-/// Keep an automatically placed popup of `size` (points) on the screen of
-/// the pointer: below-right of it, else flipped above or left.
-fn placed(cursor_px: (i32, i32), size: egui::Vec2) -> egui::Pos2 {
-    let (cx, cy) = cursor_px;
-    let scale = scale_at(cx, cy);
-    let anchor = glossa_core::ocr::Rect::new(cx as f32, cy as f32, 15.0 * scale, 15.0 * scale);
-    let (x, y) = glossa_platform::window::place_popup(
-        anchor,
-        (size.x * scale, size.y * scale),
-        &glossa_platform::window::monitors(),
-    );
-    egui::pos2(x / scale, y / scale)
 }
 
 impl PopupState {
@@ -348,6 +394,23 @@ pub fn tick(app: &mut GlossaApp) {
 
 pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     let Some(mut state) = app.popup.take() else { return };
+    if !app.native_wayland() && state.checked_at.elapsed() >= Duration::from_secs(2) {
+        state.checked_at = Instant::now();
+        let monitors = glossa_platform::window::monitors();
+        if !monitors.is_empty() && state.screen.is_none_or(|m| !monitors.contains(&m)) {
+            let cursor = glossa_platform::window::cursor_position().unwrap_or_default();
+            let (pos, point, screen, size) = placement(&monitors, Some(state.pos), cursor, state.size);
+            state.screen = screen;
+            state.pos = pos;
+            state.cursor_px = point;
+            state.moved = false;
+            state.resizing = false;
+            state.size = size;
+            state.created_size = size;
+            state.sized_at = Instant::now();
+            tracing::debug!(?screen, ?pos, "popup adjusted to changed desktop");
+        }
+    }
     let cfg = &app.cfg.appearance.popup;
     let builder = egui::ViewportBuilder::default()
         .with_title(POPUP_TITLE)
@@ -375,6 +438,23 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
         // Wayland provides a local extent but no desktop coordinates.
         inner = ui.input(|i| i.viewport().inner_rect.or_else(|| app.native_wayland().then(|| i.viewport_rect())));
     });
+    if state.first_frame {
+        state.first_frame = false;
+        if !app.native_wayland() {
+            state.check_native = Some(Instant::now() + Duration::from_millis(180));
+        }
+        tracing::debug!(job = state.job, ?outer, ?inner, screen = ?state.screen, ?desired, "popup first UI pass");
+    }
+    if let Some(deadline) = state.check_native {
+        if Instant::now() >= deadline {
+            state.check_native = None;
+            if !close && !state.moved && !state.resizing {
+                glossa_platform::window::check_popup(POPUP_TITLE);
+            }
+        } else {
+            ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
+        }
+    }
     // Where the system itself resizes a borderless window by its edges
     // (macOS), our edge strips never see the drag: a size the window takes
     // well after we last set one, with the pointer just over it, is the
@@ -440,8 +520,8 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
         state.size = desired;
         state.sized_at = Instant::now();
         ctx.send_viewport_cmd_to(viewport_id(), egui::ViewportCommand::InnerSize(desired));
-        if let Some(c) = state.cursor_px {
-            let pos = placed(c, desired);
+        if !state.moved && !state.resizing && !app.native_wayland() {
+            let pos = placed(state.screen, state.cursor_px, state.pos, desired);
             if (pos - state.pos).length() > 1.0 {
                 state.pos = pos;
                 ctx.send_viewport_cmd_to(viewport_id(), egui::ViewportCommand::OuterPosition(pos));
@@ -467,7 +547,11 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
     app.text_zoom_keys(ui);
     app.text_zoom_wheel(ui, ui.ctx().content_rect());
     let look = app.look.clone();
-    let cfg = app.cfg.appearance.popup.clone();
+    let mut cfg = app.cfg.appearance.popup.clone();
+    let limit = st.screen.map_or(egui::Vec2::INFINITY, |m| work(m).size().floor().max(MIN_SIZE));
+    cfg.max_width = cfg.max_width.min(limit.x);
+    cfg.min_width = cfg.min_width.min(cfg.max_width);
+    cfg.max_height = cfg.max_height.min(limit.y);
     let key_escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
     let vp_close = ui.input(|i| i.viewport().close_requested());
     if key_escape || vp_close {
@@ -560,7 +644,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
     // A size the user gave it wins; "Auto size" off is a fixed box at the
     // maximum size; otherwise the width follows the content.
     let desired_w = match st.user_size {
-        Some(s) => s.x,
+        Some(s) => s.x.min(limit.x),
         None if cfg.auto_size => soft_clamp(text_w.max(title_w) + 16.0, min_w, max_w),
         None => max_w,
     }
@@ -939,7 +1023,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
 
     let content = resp.inner.response.rect.size();
     let h = match st.user_size {
-        Some(s) => s.y,
+        Some(s) => s.y.min(limit.y),
         None if cfg.auto_size => soft_clamp(content.y + overflow, 36.0, cfg.max_height),
         None => cfg.max_height,
     };
@@ -1111,6 +1195,36 @@ mod tests {
             assert!(retry_fit(&mut retries, initial, desired, false));
         }
         assert!(!retry_fit(&mut retries, initial, desired, false));
+    }
+
+    #[test]
+    fn popup_recovers_disconnected_monitors_seams_and_taskbars() {
+        let display = |x, primary| Monitor {
+            x,
+            y: 0,
+            width: 1200,
+            height: 900,
+            scale: 1.0,
+            work_area: glossa_core::ocr::Rect::new(x as f32, 30.0, 1200.0, 830.0),
+            is_primary: primary,
+        };
+        let left = display(-1200, false);
+        let right = display(0, true);
+        let screens = [left, right];
+        let size = vec2(400., 200.);
+        let (pos, _, screen, _) = placement(&screens, None, (-1, 899), size);
+        assert_eq!(screen, Some(left));
+        assert!(pos.x + size.x <= 0. && pos.y + size.y <= 860.);
+        let (p, point, _, _) = placement(&[right], Some(pos), (100, 100), size);
+        assert_eq!(point, Some((100, 100)));
+        assert_eq!(p, egui::pos2(115., 115.));
+        let (p, point, _, _) = placement(&screens, Some(egui::pos2(1199., 10.)), (-500, 100), size);
+        assert_eq!(point, None);
+        assert_eq!(p, egui::pos2(800., 30.));
+        let scaled = Monitor { scale: 1.5, ..right };
+        let (p, _, _, actual) = placement(&[scaled], Some(egui::pos2(f32::NAN, 0.)), (900, 600), vec2(5000., 5000.));
+        assert!(work(scaled).contains_rect(egui::Rect::from_min_size(p, actual)));
+        assert!(actual.x <= 1200.);
     }
 
     #[test]
