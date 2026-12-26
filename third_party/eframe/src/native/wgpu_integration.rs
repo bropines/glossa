@@ -27,6 +27,108 @@ use egui_winit::accesskit_winit;
 use log::warn;
 use winit_integration::UserEvent;
 
+// Glossa patch: keep one winit implementation for both native painters,
+// including immediate viewports, delayed visibility and screenshots.
+pub(crate) enum Painter {
+    Wgpu(Box<egui_wgpu::winit::Painter>),
+    Native(Box<dyn crate::NativePainter>),
+}
+
+impl Painter {
+    fn render_state(&self) -> Option<egui_wgpu::RenderState> {
+        match self {
+            Self::Wgpu(p) => p.render_state(),
+            Self::Native(_) => None,
+        }
+    }
+
+    fn max_texture_side(&self) -> Option<usize> {
+        match self {
+            Self::Wgpu(p) => p.max_texture_side(),
+            Self::Native(p) => Some(p.max_texture_side()),
+        }
+    }
+
+    async fn set_window(
+        &mut self,
+        id: ViewportId,
+        window: Option<Arc<Window>>,
+    ) -> Result<(), egui_wgpu::WgpuError> {
+        match self {
+            Self::Wgpu(p) => p.set_window(id, window).await,
+            Self::Native(p) => {
+                let size = window
+                    .as_ref()
+                    .map(|w| w.inner_size().into())
+                    .unwrap_or_default();
+                p.attach(id, window.map(|w| w as crate::NativeDestination), size)
+                    .map_err(egui_wgpu::WgpuError::CustomNativeAdapterSelectionError)
+            }
+        }
+    }
+
+    fn on_window_resize_state_change(&mut self, id: ViewportId, resizing: bool) {
+        if let Self::Wgpu(p) = self {
+            p.on_window_resize_state_change(id, resizing);
+        }
+    }
+
+    fn on_window_resized(&mut self, id: ViewportId, w: NonZeroU32, h: NonZeroU32) {
+        if let Self::Wgpu(p) = self {
+            p.on_window_resized(id, w, h);
+        }
+    }
+
+    fn set_surface_config(&mut self, config: egui_wgpu::SurfaceConfig) {
+        if let Self::Wgpu(p) = self {
+            p.set_surface_config(config);
+        }
+    }
+
+    fn gc_viewports(&mut self, active: &ViewportIdSet) {
+        match self {
+            Self::Wgpu(p) => p.gc_viewports(active),
+            Self::Native(p) => p.retain(active),
+        }
+    }
+
+    fn destroy(&mut self) {
+        match self {
+            Self::Wgpu(p) => p.destroy(),
+            Self::Native(p) => p.retain(&ViewportIdSet::default()),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_and_update_textures(
+        &mut self,
+        id: ViewportId,
+        ppp: f32,
+        clear: [f32; 4],
+        meshes: &[egui::ClippedPrimitive],
+        textures: &mut TexturesDelta,
+        captures: Vec<egui::ScreenshotCallback>,
+        window: &Arc<Window>,
+    ) -> f32 {
+        match self {
+            Self::Wgpu(p) => {
+                p.paint_and_update_textures(id, ppp, clear, meshes, textures, captures, window)
+            }
+            Self::Native(p) => {
+                let size = window.inner_size();
+                if size.width != 0 && size.height != 0 {
+                    if let Err(e) = p.paint(id, size.into(), ppp, clear, meshes, textures, captures)
+                    {
+                        log::error!("native painter failed: {e}");
+                    }
+                    textures.clear();
+                }
+                0.0
+            }
+        }
+    }
+}
+
 use crate::{
     App, AppCreator, CreationContext, NativeOptions, Result, Storage,
     native::{
@@ -86,7 +188,7 @@ impl Drop for WgpuWinitRunning<'_> {
 pub struct SharedState {
     egui_ctx: egui::Context,
     viewports: Viewports,
-    painter: egui_wgpu::winit::Painter,
+    painter: Painter,
     viewport_from_window: HashMap<WindowId, ViewportId>,
     focused_viewport: Option<ViewportId>,
     resized_viewport: Option<ViewportId>,
@@ -152,11 +254,15 @@ impl Drop for Viewport {
 static COMPOSITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn presents_through_composition(native_options: &NativeOptions) -> bool {
+    if native_options.native_painter.is_some() {
+        return true;
+    }
     match &native_options.wgpu_options.wgpu_setup {
         egui_wgpu::WgpuSetup::CreateNew(create) => {
             let desc = &create.instance_descriptor;
             desc.backends == egui_wgpu::wgpu::Backends::DX12
-                && desc.backend_options.dx12.presentation_system == egui_wgpu::wgpu::Dx12SwapchainKind::DxgiFromVisual
+                && desc.backend_options.dx12.presentation_system
+                    == egui_wgpu::wgpu::Dx12SwapchainKind::DxgiFromVisual
         }
         egui_wgpu::WgpuSetup::Existing(_) => false,
     }
@@ -176,7 +282,9 @@ fn create_winit_window(
         event_loop,
     );
     #[cfg(windows)]
-    if viewport_builder.transparent == Some(true) && COMPOSITED.load(std::sync::atomic::Ordering::Relaxed) {
+    if viewport_builder.transparent == Some(true)
+        && COMPOSITED.load(std::sync::atomic::Ordering::Relaxed)
+    {
         use winit::platform::windows::WindowAttributesExtWindows as _;
         attributes = attributes.with_no_redirection_bitmap(true);
     }
@@ -209,7 +317,10 @@ impl<'app> WgpuWinitApp<'app> {
             "EFRAME_SCREENSHOT_TO not yet implemented for wgpu backend"
         );
 
-        COMPOSITED.store(presents_through_composition(&native_options), std::sync::atomic::Ordering::Relaxed);
+        COMPOSITED.store(
+            presents_through_composition(&native_options),
+            std::sync::atomic::Ordering::Relaxed,
+        );
 
         Self {
             repaint_proxy: Arc::new(Mutex::new(event_loop.create_proxy())),
@@ -301,20 +412,26 @@ impl<'app> WgpuWinitApp<'app> {
         {
             create_new.display_handle = Some(Box::new(event_loop.owned_display_handle()));
         }
-        let mut painter = pollster::block_on(egui_wgpu::winit::Painter::new(
-            egui_ctx.clone(),
-            wgpu_options,
-            self.native_options.viewport.transparent.unwrap_or(false),
-            egui_wgpu::RendererOptions {
-                msaa_samples: self.native_options.multisampling as _,
-                depth_stencil_format: egui_wgpu::depth_format_from_bits(
-                    self.native_options.depth_buffer,
-                    self.native_options.stencil_buffer,
+        let mut painter = if let Some(native) = self.native_options.native_painter.take() {
+            Painter::Native(native)
+        } else {
+            Painter::Wgpu(Box::new(pollster::block_on(
+                egui_wgpu::winit::Painter::new(
+                    egui_ctx.clone(),
+                    wgpu_options,
+                    self.native_options.viewport.transparent.unwrap_or(false),
+                    egui_wgpu::RendererOptions {
+                        msaa_samples: self.native_options.multisampling as _,
+                        depth_stencil_format: egui_wgpu::depth_format_from_bits(
+                            self.native_options.depth_buffer,
+                            self.native_options.stencil_buffer,
+                        ),
+                        dithering: self.native_options.dithering,
+                        ..Default::default()
+                    },
                 ),
-                dithering: self.native_options.dithering,
-                ..Default::default()
-            },
-        ));
+            )))
+        };
 
         let mut viewport_info = ViewportInfo::default();
         egui_winit::update_viewport_info(&mut viewport_info, &egui_ctx, &window, true);
@@ -342,9 +459,9 @@ impl<'app> WgpuWinitApp<'app> {
         let wgpu_render_state = painter.render_state();
         // Glossa patch: detect software/CPU adapters once (e.g. Microsoft WARP)
         // so mouse-move repaints can be throttled.
-        let is_cpu_adapter = wgpu_render_state
-            .as_ref()
-            .is_some_and(|rs| rs.adapter.get_info().device_type == egui_wgpu::wgpu::DeviceType::Cpu);
+        let is_cpu_adapter = wgpu_render_state.as_ref().is_some_and(|rs| {
+            rs.adapter.get_info().device_type == egui_wgpu::wgpu::DeviceType::Cpu
+        });
 
         let integration = EpiIntegration::new(
             egui_ctx.clone(),
@@ -877,7 +994,11 @@ impl WgpuWinitRunning<'_> {
         // Glossa patch: even before the first window opens, the root
         // can produce font textures. Save them for the next visible pass.
         if viewport_id == ViewportId::ROOT && !app.present_root() {
-            viewports.get_mut(&ViewportId::ROOT).unwrap().pending_delta.append(textures_delta);
+            viewports
+                .get_mut(&ViewportId::ROOT)
+                .unwrap()
+                .pending_delta
+                .append(textures_delta);
         } else {
             pending_deltas.append(textures_delta);
         }
@@ -1213,7 +1334,7 @@ impl Viewport {
         event_loop: &ActiveEventLoop,
         egui_ctx: &egui::Context,
         windows_id: &mut HashMap<WindowId, ViewportId>,
-        painter: &mut egui_wgpu::winit::Painter,
+        painter: &mut Painter,
         clipboard_shortcuts: bool,
     ) {
         if self.window.is_some() {
@@ -1383,7 +1504,8 @@ fn render_immediate_viewport(
 
     // Glossa patch: all viewports share the atlas. Apply the hidden
     // root's earlier updates before this window's partial updates.
-    let mut updates = viewports.get_mut(&ViewportId::ROOT)
+    let mut updates = viewports
+        .get_mut(&ViewportId::ROOT)
         .map(|root| std::mem::take(&mut root.pending_delta))
         .unwrap_or_default();
     updates.append(textures_delta);
@@ -1447,7 +1569,7 @@ fn render_immediate_viewport(
 
 pub(crate) fn remove_viewports_not_in(
     viewports: &mut Viewports,
-    painter: &mut egui_wgpu::winit::Painter,
+    painter: &mut Painter,
     viewport_from_window: &mut HashMap<WindowId, ViewportId>,
     viewport_output: &OrderedViewportIdMap<ViewportOutput>,
 ) {
@@ -1464,7 +1586,7 @@ fn handle_viewport_output(
     egui_ctx: &egui::Context,
     viewport_output: &OrderedViewportIdMap<ViewportOutput>,
     viewports: &mut Viewports,
-    painter: &mut egui_wgpu::winit::Painter,
+    painter: &mut Painter,
     viewport_from_window: &mut HashMap<WindowId, ViewportId>,
 ) {
     for (
@@ -1514,7 +1636,7 @@ fn initialize_or_update_viewport<'a>(
     class: ViewportClass,
     mut builder: ViewportBuilder,
     viewport_ui_cb: Option<Arc<dyn Fn(&mut egui::Ui) + Send + Sync>>,
-    painter: &mut egui_wgpu::winit::Painter,
+    painter: &mut Painter,
 ) -> &'a mut Viewport {
     use std::collections::btree_map::Entry;
 

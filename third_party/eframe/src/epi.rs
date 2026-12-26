@@ -21,6 +21,38 @@ use raw_window_handle::{
 #[cfg(not(target_arch = "wasm32"))]
 use static_assertions::assert_not_impl_any;
 
+/// Glossa patch: an application painter sharing the native viewport loop.
+#[cfg(all(not(target_arch = "wasm32"), feature = "wgpu_no_default_features"))]
+pub trait NativePainter {
+    /// Largest supported texture dimension.
+    fn max_texture_side(&self) -> usize;
+    /// Attach a surface or drop it before the native window goes away.
+    fn attach(
+        &mut self,
+        id: egui::ViewportId,
+        window: Option<std::sync::Arc<dyn HasWindowHandle + Send + Sync>>,
+        size: [u32; 2],
+    ) -> Result<(), String>;
+    /// Release surfaces for closed windows.
+    fn retain(&mut self, active: &egui::ViewportIdSet);
+    /// Draw one viewport. The integration handles events and tessellation.
+    #[allow(clippy::too_many_arguments)]
+    fn paint(
+        &mut self,
+        id: egui::ViewportId,
+        size: [u32; 2],
+        ppp: f32,
+        clear: [f32; 4],
+        meshes: &[egui::ClippedPrimitive],
+        textures: &egui::TexturesDelta,
+        captures: Vec<egui::ScreenshotCallback>,
+    ) -> Result<(), String>;
+}
+
+/// A native destination owned by the windowing integration.
+#[cfg(all(not(target_arch = "wasm32"), feature = "wgpu_no_default_features"))]
+pub type NativeDestination = std::sync::Arc<dyn HasWindowHandle + Send + Sync>;
+
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(any(feature = "glow", feature = "wgpu_no_default_features"))]
 pub use winit::{event_loop::EventLoopBuilder, window::WindowAttributes};
@@ -383,6 +415,11 @@ pub struct NativeOptions {
     #[cfg(feature = "wgpu_no_default_features")]
     pub wgpu_options: egui_wgpu::WgpuConfiguration,
 
+    /// Glossa patch: optional painter for the native viewport loop.
+    /// Like the window builder hook it is consumed once and not cloned.
+    #[cfg(feature = "wgpu_no_default_features")]
+    pub native_painter: Option<Box<dyn NativePainter>>,
+
     /// Controls whether or not the native window position and size will be
     /// persisted (only if the "persistence" feature is enabled).
     pub persist_window: bool,
@@ -456,6 +493,8 @@ impl Clone for NativeOptions {
 
             #[cfg(feature = "wgpu_no_default_features")]
             wgpu_options: self.wgpu_options.clone(),
+            #[cfg(feature = "wgpu_no_default_features")]
+            native_painter: None,
 
             persistence_path: self.persistence_path.clone(),
 
@@ -496,6 +535,8 @@ impl Default for NativeOptions {
             #[cfg(feature = "wgpu_no_default_features")]
             wgpu_options: egui_wgpu::WgpuConfiguration::default()
                 .with_surface_config(egui_wgpu::SurfaceConfig::LOW_LATENCY),
+            #[cfg(feature = "wgpu_no_default_features")]
+            native_painter: None,
 
             persist_window: true,
 

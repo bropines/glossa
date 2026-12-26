@@ -2077,6 +2077,7 @@ dependencies = [
  "async-io",
  "dirs",
  "eframe",
+ "egui",
  "encoding_rs",
  "enigo",
  "futures-lite",

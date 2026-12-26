@@ -29,6 +29,15 @@ eframe = { workspace = true, features = ["glow", "wgpu", "default_fonts", "x11"]
 
 [features]
 default = []
+direct3d = [
+    "dep:egui",
+    "windows/Win32_Graphics_Direct3D",
+    "windows/Win32_Graphics_Direct3D_Fxc",
+    "windows/Win32_Graphics_Direct3D11",
+    "windows/Win32_Graphics_DirectComposition",
+    "windows/Win32_Graphics_Dxgi",
+    "windows/Win32_Graphics_Dxgi_Common",
+]
 # Screen capture on Linux through xcap, which adds Wayland capture (portal /
 # wlr-screencopy) to the built-in X11 backend. Off by default because xcap
 # links PipeWire and needs its development files, version 0.3.65 or newer,
@@ -95,6 +104,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 ] }
 
 [target.'cfg(windows)'.dependencies]
+egui = { workspace = true, optional = true }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",

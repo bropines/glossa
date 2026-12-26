@@ -16,7 +16,7 @@ serde = { workspace = true }
 glossa-core = { workspace = true }
 glossa-engine = { workspace = true }
 glossa-modules = { workspace = true }
-glossa-platform = { workspace = true }
+glossa-platform = { workspace = true, features = ["direct3d"] }
 glossa-dict = { workspace = true }
 glossa-net = { workspace = true }
 eframe = { workspace = true, features = ["glow", "wgpu", "default_fonts", "x11", "wayland", "clipboard"] }

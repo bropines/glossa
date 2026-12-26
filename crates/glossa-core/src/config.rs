@@ -792,8 +792,17 @@ pub enum Renderer {
     #[serde(alias = "glow", alias = "opengl", alias = "gl")]
     OpenGl,
     /// The GPU through Direct3D 12, Vulkan or Metal.
-    #[serde(alias = "wgpu")]
+    #[serde(alias = "wgpu", alias = "dx12", alias = "d3d12")]
     Gpu,
+    /// Direct3D 11 with automatic feature level selection on Windows.
+    #[serde(alias = "d3d11")]
+    Dx11,
+    /// Direct3D 11 capped at feature level 10_1.
+    #[serde(alias = "d3d10")]
+    Dx10,
+    /// Direct3D 11 capped at feature level 9_3.
+    #[serde(alias = "d3d9")]
+    Dx9,
     /// A software rasteriser (WARP on Windows): no GPU, more CPU and memory.
     Software,
 }
@@ -803,17 +812,29 @@ impl Renderer {
         match self {
             Renderer::OpenGl => "glow",
             Renderer::Gpu => "gpu",
+            Renderer::Dx11 => "dx11",
+            Renderer::Dx10 => "dx10",
+            Renderer::Dx9 => "dx9",
             Renderer::Software => "software",
         }
     }
 
-    /// A renderer by any of its names, as `GLOSSA_RENDERER` or the file may
-    /// give it (case-insensitive): `glow`, `open_gl`, `opengl`, `gl`; `gpu`,
-    /// `wgpu`; `software`.
+    /// A portable profile keeps the selected Windows mode when opened elsewhere.
+    pub fn for_platform(self, windows: bool) -> Self {
+        match self {
+            Self::Dx11 | Self::Dx10 | Self::Dx9 if !windows => Self::OpenGl,
+            _ => self,
+        }
+    }
+
+    /// Read a renderer override case-insensitively.
     pub fn from_name(name: &str) -> Option<Renderer> {
         match name.trim().to_ascii_lowercase().as_str() {
             "glow" | "open_gl" | "opengl" | "open-gl" | "gl" => Some(Renderer::OpenGl),
-            "gpu" | "wgpu" => Some(Renderer::Gpu),
+            "gpu" | "wgpu" | "dx12" | "d3d12" => Some(Renderer::Gpu),
+            "dx11" | "d3d11" => Some(Renderer::Dx11),
+            "dx10" | "d3d10" => Some(Renderer::Dx10),
+            "dx9" | "d3d9" => Some(Renderer::Dx9),
             "software" | "cpu" | "warp" => Some(Renderer::Software),
             _ => None,
         }
@@ -3007,6 +3028,14 @@ copy_joined_lines = true",
             ("opengl", Renderer::OpenGl),
             ("gpu", Renderer::Gpu),
             ("wgpu", Renderer::Gpu),
+            ("dx12", Renderer::Gpu),
+            ("d3d12", Renderer::Gpu),
+            ("dx11", Renderer::Dx11),
+            ("d3d11", Renderer::Dx11),
+            ("dx10", Renderer::Dx10),
+            ("d3d10", Renderer::Dx10),
+            ("dx9", Renderer::Dx9),
+            ("d3d9", Renderer::Dx9),
             ("software", Renderer::Software),
         ] {
             let c = Config::from_toml(&format!("[appearance]\nrenderer = \"{text}\"")).unwrap();
@@ -3016,6 +3045,19 @@ copy_joined_lines = true",
         assert!(Config::default().to_toml().contains("renderer = \"open_gl\""));
         assert_eq!(Renderer::from_name("GLOW"), Some(Renderer::OpenGl));
         assert_eq!(Renderer::from_name("vulkan"), None);
+    }
+
+    #[test]
+    fn windows_renderer_settings_remain_portable() {
+        let mut cfg = Config::default();
+        for mode in [Renderer::Dx11, Renderer::Dx10, Renderer::Dx9] {
+            cfg.appearance.renderer = mode;
+            assert_eq!(mode.for_platform(true), mode);
+            assert_eq!(mode.for_platform(false), Renderer::OpenGl);
+            assert!(cfg.to_toml().contains(&format!("renderer = \"{}\"", mode.as_str())));
+        }
+        assert_eq!(Renderer::Gpu.for_platform(false), Renderer::Gpu);
+        assert_eq!(Renderer::from_name(" D3D11 "), Some(Renderer::Dx11));
     }
 
     #[test]

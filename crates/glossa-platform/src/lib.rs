@@ -45,6 +45,8 @@ pub mod capture;
 pub mod clipboard;
 pub mod console;
 pub mod crash;
+#[cfg(all(windows, feature = "direct3d"))]
+pub mod direct3d;
 pub mod fonts;
 pub mod hotkeys;
 pub mod idle;

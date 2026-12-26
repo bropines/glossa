@@ -1054,6 +1054,17 @@ pub static STRINGS: &[(&str, &str, Option<&str>)] = &[
     ("options.appearance.renderer", "Graphics engine (after restart):", None),
     ("options.appearance.renderer_opengl", "OpenGL — lightest", None),
     ("options.appearance.renderer_gpu", "GPU — Direct3D 12 / Vulkan / Metal", None),
+    ("options.appearance.renderer_dx12", "DirectX 12 (GPU)", None),
+    ("options.appearance.renderer_active_dx","Running Direct3D 11 at feature level %s",None),
+    ("options.appearance.renderer_dx_fallback","Direct3D 11 could not start. Glossa is using OpenGL.",None),
+    ("options.appearance.renderer_dx11", "DirectX 11 (automatic)", None),
+    ("options.appearance.renderer_dx10", "DX10 compatibility (10_1)", None),
+    ("options.appearance.renderer_dx9", "DX9 compatibility (9_3)", None),
+    (
+        "options.appearance.renderer_windows_hint",
+        "OpenGL uses the least memory. If windows flicker or turn black, try DirectX 11. It selects a feature level automatically. The compatibility modes limit Direct3D 11 to the indicated level for older graphics cards. Restart Glossa to apply.",
+        None,
+    ),
     ("options.appearance.renderer_software", "Software — no GPU (WARP)", None),
     (
         "options.appearance.renderer_hint",

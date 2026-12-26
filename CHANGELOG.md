@@ -7,6 +7,12 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, Options → Appearance now offers DirectX 11 with automatic
+  feature level selection and DX10 and DX9 compatibility modes for older
+  graphics cards. The existing GPU option is labelled DirectX 12.
+
 ### Fixed
 
 - Windows popups ignore delayed move and resize requests after the primary

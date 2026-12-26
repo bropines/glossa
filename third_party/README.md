@@ -11,6 +11,11 @@ tag (the crate on crates.io comes without them); copy the new tag's when
 upgrading. Unchanged except for these fixes, marked `Glossa patch` in the
 source:
 
+- `src/epi.rs` and `src/native/wgpu_integration.rs`: the native winit
+  viewport loop accepts an application painter. Glossa uses this hook
+  for Direct3D 11 and older feature levels, sharing the DX12 window,
+  input, clipboard, and screenshot handling without starting wgpu.
+
 - Both native renderers hide taskbar-less Windows viewports before dropping
   their surfaces to prevent a white flash when a dropdown closes.
 - `src/epi.rs` and both native renderers expose `App::present_root`.

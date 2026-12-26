@@ -14,6 +14,8 @@ mod chrome;
 mod code_editor;
 mod diagnostics;
 mod dictionary;
+#[cfg(windows)]
+mod direct3d;
 mod dropdown;
 mod errors;
 mod fonts;
@@ -246,6 +248,9 @@ const USAGE_ERROR: i32 = 64;
 /// What the command line held that a launch without a console left out,
 /// for the log once it is open.
 static SKIPPED_ARGS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The options draft can differ from the actual device until restart.
+static DIRECT3D_LEVEL: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
 
 /// The launch the command line asks for. `--help`, `--version`,
 /// `--screenshot-list` and a mistake answer on the terminal and leave
@@ -1084,7 +1089,22 @@ fn choose_renderer(options: &mut eframe::NativeOptions, configured: glossa_core:
     // The variable takes every spelling the config file does (`open_gl`,
     // `glow`, `gpu`, `wgpu`, `software`…); an unknown one is ignored.
     let choice = std::env::var("GLOSSA_RENDERER").ok().and_then(|v| Renderer::from_name(&v)).unwrap_or(configured);
-    match choice {
+    match choice.for_platform(cfg!(windows)) {
+        Renderer::Dx11 | Renderer::Dx10 | Renderer::Dx9 => {
+            #[cfg(windows)]
+            match direct3d::create(choice) {
+                Ok(painter) => {
+                    options.renderer = eframe::Renderer::Wgpu;
+                    options.native_painter = Some(painter);
+                    return;
+                }
+                Err(e) => {
+                    let _ = DIRECT3D_LEVEL.set(None);
+                    tracing::warn!(?choice, "Direct3D startup failed; using OpenGL: {e}");
+                }
+            }
+            options.renderer = eframe::Renderer::Glow;
+        }
         Renderer::OpenGl => options.renderer = eframe::Renderer::Glow,
         Renderer::Gpu => {
             options.renderer = eframe::Renderer::Wgpu;

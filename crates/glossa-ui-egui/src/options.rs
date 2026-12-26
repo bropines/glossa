@@ -2404,22 +2404,48 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
         }
     });
     group(ui, &look, &app.t("options.view.performance"), |ui| {
+        let windows = app.session.os == glossa_platform::Os::Windows;
         row(ui, &app.t("options.appearance.renderer"), |ui| {
             use glossa_core::config::Renderer;
-            let names = [
-                (Renderer::OpenGl, app.t("options.appearance.renderer_opengl")),
-                (Renderer::Gpu, app.t("options.appearance.renderer_gpu")),
-                (Renderer::Software, app.t("options.appearance.renderer_software")),
-            ];
-            let cur =
-                names.iter().find(|(r, _)| *r == d.appearance.renderer).map(|(_, n)| n.clone()).unwrap_or_default();
+            let names: &[(Renderer, &str)] = if windows {
+                &[
+                    (Renderer::OpenGl, "options.appearance.renderer_opengl"),
+                    (Renderer::Gpu, "options.appearance.renderer_dx12"),
+                    (Renderer::Dx11, "options.appearance.renderer_dx11"),
+                    (Renderer::Dx10, "options.appearance.renderer_dx10"),
+                    (Renderer::Dx9, "options.appearance.renderer_dx9"),
+                    (Renderer::Software, "options.appearance.renderer_software"),
+                ]
+            } else {
+                &[
+                    (Renderer::OpenGl, "options.appearance.renderer_opengl"),
+                    (Renderer::Gpu, "options.appearance.renderer_gpu"),
+                    (Renderer::Software, "options.appearance.renderer_software"),
+                ]
+            };
+            let active = d.appearance.renderer.for_platform(windows);
+            let cur = names.iter().find(|(r, _)| *r == active).map(|(_, key)| app.t(key)).unwrap_or_default();
             crate::dropdown::ComboBox::from_id_salt("renderer").width(CONTROL_W).selected_text(cur).show_ui(ui, |ui| {
-                for (r, n) in names {
-                    ui.selectable_value(&mut d.appearance.renderer, r, n);
+                for &(r, key) in names {
+                    if ui.selectable_label(active == r, app.t(key)).clicked() {
+                        d.appearance.renderer = r;
+                    }
                 }
             });
         });
-        hint(ui, &look, &app.t("options.appearance.renderer_hint"));
+        if let Some(level) = crate::DIRECT3D_LEVEL.get() {
+            let status = match level {
+                Some(level) => app.locale.fmt("options.appearance.renderer_active_dx", level),
+                None => app.t("options.appearance.renderer_dx_fallback"),
+            };
+            ui.label(status);
+        }
+        let hint_text = if windows {
+            app.t("options.appearance.renderer_windows_hint")
+        } else {
+            app.t("options.appearance.renderer_hint")
+        };
+        hint(ui, &look, &hint_text);
         row(ui, &app.t("options.appearance.unload_after"), |ui| {
             ui.add(egui::DragValue::new(&mut d.appearance.unload_graphics_after_secs).range(0..=3600));
         });
