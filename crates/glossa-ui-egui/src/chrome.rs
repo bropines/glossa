@@ -350,7 +350,7 @@ pub fn resize_edges(ui: &mut Ui, salt: &str) -> bool {
         if r.hovered() || r.dragged() {
             edges.ctx().set_cursor_icon(resize_cursor(dir));
         }
-        if r.drag_started() {
+        if !started && r.drag_started_by(egui::PointerButton::Primary) && glossa_platform::window::drag_button_held() {
             edges.ctx().send_viewport_cmd(ViewportCommand::BeginResize(dir));
             started = true;
         }

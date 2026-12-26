@@ -440,6 +440,7 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     });
     if state.first_frame {
         state.first_frame = false;
+        glossa_platform::window::guard_popup_drag(POPUP_TITLE);
         if !app.native_wayland() {
             state.check_native = Some(Instant::now() + Duration::from_millis(180));
         }
@@ -664,7 +665,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
             // Any spot not taken by a control drags the window. Registered
             // first, so the controls drawn on top get their clicks.
             let bg = ui.interact(ui.max_rect(), ui.scope_id().with("popup-drag"), Sense::click_and_drag());
-            if bg.drag_started() {
+            if bg.drag_started_by(egui::PointerButton::Primary) && glossa_platform::window::drag_button_held() {
                 st.moved = true;
                 if cfg.pin_when_dragging {
                     st.pinned = true;
@@ -723,7 +724,7 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
                 open_in_main(app, st);
                 close = true;
             }
-            if title_resp.drag_started() {
+            if title_resp.drag_started_by(egui::PointerButton::Primary) && glossa_platform::window::drag_button_held() {
                 st.moved = true;
                 if cfg.pin_when_dragging {
                     st.pinned = true;

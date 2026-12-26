@@ -59,6 +59,56 @@ pub fn own_window_by_title(title: &str) -> Option<isize> {
     search.found
 }
 
+pub fn drag_button_held() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    // SAFETY: both queries take only system constants. GetAsyncKeyState
+    // reports the physical buttons even when their roles are swapped.
+    unsafe {
+        let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        GetAsyncKeyState(button.0.into()) < 0
+    }
+}
+
+pub fn guard_popup_drag(title: &str) {
+    use windows::Win32::Foundation::{LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HTBOTTOMRIGHT, HTCAPTION, HTLEFT, WM_EXITSIZEMOVE, WM_NCDESTROY, WM_NCLBUTTONDOWN,
+    };
+    const ID: usize = 0x47445247;
+
+    unsafe extern "system" fn guard(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _: usize) -> LRESULT {
+        if msg == WM_NCDESTROY {
+            // SAFETY: remove precisely the callback registered on this window.
+            unsafe {
+                let _ = RemoveWindowSubclass(hwnd, Some(guard), id);
+            }
+        }
+        let hit = wp.0 as u32;
+        if msg == WM_NCLBUTTONDOWN && (hit == HTCAPTION || (HTLEFT..=HTBOTTOMRIGHT).contains(&hit)) {
+            // winit posts the non-client press after releasing capture. If
+            // the real release won the race, entering the modal move loop
+            // would leave it waiting for a button-up that already happened.
+            if !drag_button_held() {
+                tracing::debug!("ignored a stale popup drag");
+                // SAFETY: finish winit's pending drag so future moves are
+                // accepted. No pointer data accompanies WM_EXITSIZEMOVE.
+                return unsafe { DefSubclassProc(hwnd, WM_EXITSIZEMOVE, WPARAM(0), LPARAM(0)) };
+            }
+        }
+        // SAFETY: unchanged arguments on the current subclass chain.
+        unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
+    }
+    if let Some(window) = own_window_by_title(title) {
+        // SAFETY: the lookup only returns windows on this UI thread. The
+        // callback has static lifetime and no borrowed state.
+        if !unsafe { SetWindowSubclass(HWND(window as *mut _), Some(guard), ID, 0) }.as_bool() {
+            tracing::warn!("popup drag guard unavailable");
+        }
+    }
+}
+
 pub fn keep_from_activating(hwnd: isize) -> bool {
     let hwnd = HWND(hwnd as *mut core::ffi::c_void);
     // SAFETY: a stale handle makes both calls fail, which is harmless.

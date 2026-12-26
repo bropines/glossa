@@ -9,6 +9,9 @@ the notes of its GitHub release.
 
 ### Fixed
 
+- Windows popups ignore delayed move and resize requests after the primary
+  mouse button has been released.
+
 - On Windows, a second launch could leave a duplicate tray process when
   the first copy received the request but disconnected before its reply
   was read. The launcher now waits for acknowledgement and never starts

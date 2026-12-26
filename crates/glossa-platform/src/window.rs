@@ -286,6 +286,26 @@ pub fn check_popup(title: &str) {
     let _ = title;
 }
 
+/// Keep a delayed native move or resize from starting after button-up.
+pub fn guard_popup_drag(title: &str) {
+    #[cfg(windows)]
+    win::guard_popup_drag(title);
+    #[cfg(not(windows))]
+    let _ = title;
+}
+
+/// A pointer event in the UI queue may already be stale on Windows.
+pub fn drag_button_held() -> bool {
+    #[cfg(windows)]
+    {
+        win::drag_button_held()
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
 /// One of this program's windows by its exact title, visible or not: a
 /// Win32 `HWND` on Windows, a pointer to the `NSWindow` on macOS (for
 /// [`crate::backdrop::apply_hwnd_with`]). For the windows egui creates
