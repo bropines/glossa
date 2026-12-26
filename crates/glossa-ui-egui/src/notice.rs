@@ -63,6 +63,7 @@ impl Notice {
 
 /// Show a notice under `region` (desktop pixels), replacing any other.
 pub fn show(app: &mut GlossaApp, region: GRect, text: String, preview: Option<String>, error: bool, busy: bool) {
+    tracing::debug!(error, busy, chars = text.chars().count(), "notice shown");
     if let Some(p) = &preview {
         app.fonts.ensure(&app.ctx, p);
     }

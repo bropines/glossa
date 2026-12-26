@@ -478,6 +478,7 @@ impl GlossaApp {
 
     pub fn show_main(&mut self) {
         self.main_visible = true;
+        tracing::debug!(separate_main = self.separate_main, "show_main");
         if self.separate_main {
             self.ctx.request_repaint_of(egui::ViewportId::ROOT);
             return;
@@ -507,6 +508,7 @@ impl GlossaApp {
     /// user is in (for opening it alongside the popup).
     pub fn show_main_unfocused(&mut self) {
         self.main_visible = true;
+        tracing::debug!(separate_main = self.separate_main, "show_main_unfocused");
         if self.separate_main {
             self.ctx.request_repaint_of(egui::ViewportId::ROOT);
             return;
@@ -537,6 +539,7 @@ impl GlossaApp {
 
     pub fn hide_main(&mut self) {
         self.main_visible = false;
+        tracing::debug!(separate_main = self.separate_main, "hide_main");
         // An error left open in it has been seen; kept, it would hold the
         // graphics loaded (see `maybe_unload`) for a window no one sees.
         self.toasts.remove(&self.main_id());
@@ -727,8 +730,9 @@ impl GlossaApp {
         if blurred != self.child_blurred(title) {
             self.ctx.request_repaint();
         }
-        if let Err(e) = result {
-            tracing::debug!("backdrop for {title}: {e}");
+        match &result {
+            Ok(_) => tracing::debug!(title, ?kind, blurred, "backdrop applied"),
+            Err(e) => tracing::debug!(title, ?kind, error = %e, "backdrop failed"),
         }
         self.child_backdrops.insert(title.to_owned(), (hwnd, kind, self.backdrop_generation, blurred));
     }

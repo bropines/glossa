@@ -189,6 +189,7 @@ pub fn selection_task(cfg: &Config, gesture: Gesture, seen: Instant) -> Option<T
             let picked = match crate::actions::read_selection(&quiet, Action::ShowPopup)? {
                 Task::Selection { text: Some(t), .. } => Some(t),
                 _ if m.fallback_to_copy && cfg.advanced.copy_action != CopyAction::AccessibilityOnly => {
+                    tracing::debug!("mouse mode: UIA returned no selection, falling back to copy action");
                     // Apps such as Discord (Electron) and Firefox often expose
                     // no UIA TextPattern selection. Fall back to the user's
                     // copy action (terminals and exceptions are still skipped
@@ -215,6 +216,7 @@ pub fn selection_task(cfg: &Config, gesture: Gesture, seen: Instant) -> Option<T
     if text.is_empty() || text.chars().count() > 5000 {
         return None;
     }
+    tracing::debug!(chars = text.chars().count(), ?cursor, "mouse mode: selection accepted");
     Some(Task::Mouse { text, cursor, seen })
 }
 
@@ -237,6 +239,7 @@ pub fn on_selection(app: &mut GlossaApp, text: String, cursor: Option<(i32, i32)
         return;
     }
     app.last_mouse_text = Some((text.clone(), Instant::now()));
+    tracing::debug!(behaviour = ?app.cfg.mouse_mode.behaviour, chars = text.chars().count(), "mouse mode: handling selection");
     match app.cfg.mouse_mode.behaviour {
         MouseBehaviour::ShowTranslation => crate::popup::open(app, text, cursor),
         MouseBehaviour::ShowTranslationAndRead => {

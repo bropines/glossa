@@ -293,6 +293,7 @@ pub fn on_task(app: &mut GlossaApp, task: Task) {
                 // The clipboard may contain unrelated private text.
                 if action == Action::ShowPopup && app.cfg.advanced.clipboard_as_selection {
                     if let Some(clip) = app.clipboard_text() {
+                        tracing::debug!(chars = clip.chars().count(), "selection empty, falling back to clipboard");
                         crate::popup::open(app, clip, cursor);
                         return;
                     }
@@ -313,6 +314,7 @@ pub fn on_task(app: &mut GlossaApp, task: Task) {
                 app.report(&e);
                 return;
             }
+            tracing::debug!(action = action.id(), chars = text.chars().count(), "translated action ready");
             match action {
                 Action::CopyTranslation => app.copy_text(&text),
                 Action::ReplaceSelection => {
