@@ -519,7 +519,7 @@ impl Colors {
         let face = c(t.button.get(WidgetState::Normal).back()).to_opaque();
         let lit = t.primary_button(WidgetState::Normal);
         Colors {
-            case: c(t.window.back).to_opaque().lerp_to_gamma(Color32::BLACK, if dark { 0.3 } else { 0.1 }),
+            case: look.overlay_back.lerp_to_gamma(look.accent(), if dark { 0.065 } else { 0.045 }),
             case_border: c(t.window.border),
             face,
             face_hover: c(t.button.get(WidgetState::Hover).back()).to_opaque(),
@@ -531,7 +531,7 @@ impl Colors {
             lit_text: c(lit.text),
             border: c(t.button.get(WidgetState::Normal).border),
             text: c(t.button.get(WidgetState::Normal).text),
-            weak: c(t.window.text_disabled),
+            weak: look.weak_text(),
             gleam: Color32::from_white_alpha(if dark { 18 } else { 110 }),
             dark,
         }

@@ -54,10 +54,9 @@ pub fn show(app: &mut GlossaApp, ui: &mut egui::Ui) {
 
     crate::chrome::frame(ui, &look, custom, &crate::chrome::Caption::new("Glossa"));
     let margin = if custom { egui::Margin::symmetric(9, 7) } else { egui::Margin::symmetric(14, 12) };
-    let mut frame = egui::Frame::new().inner_margin(margin);
-    if app.transparent_root() {
-        frame = frame.fill(look.window_back());
-    }
+    // A native Wayland main window is a separate alpha viewport even when
+    // the hidden root has an opaque framebuffer.
+    let frame = egui::Frame::new().inner_margin(margin).fill(look.window_back());
     egui::CentralPanel::no_frame().frame(frame).show(ui, |ui| {
         if app.cfg.general.show_top_pane {
             top_pane(app, ui);

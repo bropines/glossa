@@ -364,15 +364,9 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut InPlace, size: Vec2, wa
             let r = egui::CornerRadius::same((BAR / 2.0) as u8);
             let shadow = ui.visuals().popup_shadow;
             p.add(shadow.as_shape(bar, r));
-            p.rect(
-                bar,
-                r,
-                look.popup_back.to_opaque(),
-                egui::Stroke::new(1.0, look.border()),
-                egui::StrokeKind::Inside,
-            );
+            p.rect(bar, r, look.solid_popup, egui::Stroke::new(1.0, look.border()), egui::StrokeKind::Inside);
         } else {
-            p.rect_filled(bar, 0.0, look.popup_back.to_opaque());
+            p.rect_filled(bar, 0.0, look.solid_popup);
         }
         let inset = if st.full_screen { vec2(12.0, 2.0) } else { vec2(4.0, 2.0) };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(inset)));
@@ -643,7 +637,7 @@ pub(crate) fn sample(app: &mut GlossaApp) {
         ..Default::default()
     };
     let outcome = OcrOutcome { ocr, translation_error: None, translation: None, blocks };
-    let paper = app.look.edit_back().to_opaque();
+    let paper = app.look.solid_edit;
     let accent = app.look.accent().to_opaque();
     let image = image::RgbaImage::from_fn(860, 278, |x, y| {
         let c = if x < 8 || y < 88 { accent } else { paper };

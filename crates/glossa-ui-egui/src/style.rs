@@ -18,8 +18,8 @@ pub fn c(color: Color) -> Color32 {
 /// White or black, whichever reads on `fill` (an accent): a theme's own
 /// accent text may not suit the system accent it picked up.
 pub fn text_on(fill: Color32) -> Color32 {
-    let luminance = (0.2126 * fill.r() as f32 + 0.7152 * fill.g() as f32 + 0.0722 * fill.b() as f32) / 255.0;
-    if luminance > 0.55 {
+    let fill = from32(fill);
+    if fill.contrast(Color::BLACK) >= fill.contrast(Color::WHITE) {
         Color32::BLACK
     } else {
         Color32::WHITE
@@ -63,6 +63,11 @@ pub struct Look {
     /// opaque. They float over other content and get no backdrop of their
     /// own, so the transparency slider and the backdrops leave them alone.
     pub overlay_back: Color32,
+    /// Original surface colours. A clear backdrop has no RGB left after
+    /// conversion to premultiplied alpha, so making it opaque gives black.
+    pub solid_popup: Color32,
+    pub solid_edit: Color32,
+    secondary_text: Color32,
 }
 
 /// Backdrop state shared with detached overlay surfaces (dropdowns, menus)
@@ -106,14 +111,37 @@ pub fn needs_transparent_root(cfg: &glossa_core::Config) -> bool {
 }
 
 impl Look {
-    pub fn new(mut theme: Theme, cfg: &glossa_core::Config) -> Look {
+    pub fn new(theme: Theme, cfg: &glossa_core::Config) -> Look {
+        Self::for_window(theme, cfg, true)
+    }
+
+    /// The alpha channel is fixed when the renderer starts. A live switch
+    /// to glass on an opaque root must keep using solid surfaces until restart.
+    pub fn for_window(mut theme: Theme, cfg: &glossa_core::Config, alpha: bool) -> Look {
         let p = &cfg.appearance.popup;
         // `accent = "system"` themes take the system's accent colour now.
         theme.resolve_system_accent(glossa_platform::appearance::system_accent().as_ref());
-        let supported = backdrops_supported(cfg);
+        let supported = alpha && backdrops_supported(cfg);
         let window_backdrop = if supported { cfg.appearance.backdrop } else { Backdrop::None };
         let popup_backdrop = if supported { p.backdrop } else { Backdrop::None };
-        let overlay_back = c(theme.window.back.with_alpha(255));
+        let base = theme.window.back.with_alpha(255);
+        let overlay_back = c(base);
+        let solid_edit = c(theme.edit.normal.back.with_alpha(255));
+        let themed = cfg.appearance.custom_frame;
+        let pick = |own: Option<Color>, theme_c: Color| if themed { theme_c } else { own.unwrap_or(theme_c) };
+        let solid_popup = c(pick(p.back, theme.popup.back).with_alpha(255));
+        // Disabled ink often has too little contrast for explanatory labels.
+        let muted = theme.window.text_disabled.with_alpha(255);
+        let secondary_text = c(if muted.contrast(base) >= glossa_core::theme::MIN_TEXT_CONTRAST {
+            muted
+        } else {
+            let mixed = base.lerp(theme.window.text, 0.72);
+            if mixed.contrast(base) >= glossa_core::theme::MIN_TEXT_CONTRAST {
+                mixed
+            } else {
+                theme.window.text
+            }
+        });
         // With a backdrop the theme's fills turn translucent, so the material
         // shows through everywhere they are used.
         // The backdrop opacity settings thin them further.
@@ -128,11 +156,6 @@ impl Look {
         if popup_backdrop != Backdrop::None {
             theme.popup.back = fade(theme.backdrop_fill(Surface::Popup, popup_backdrop), p.backdrop_opacity);
         }
-        // With window style on (the default) the popup follows the theme; the
-        // separate popup colours apply only when it is off — as the classic
-        // options page greyed them out.
-        let themed = cfg.appearance.custom_frame;
-        let pick = |own: Option<Color>, theme_c: Color| if themed { theme_c } else { own.unwrap_or(theme_c) };
         Look {
             popup_back: c(pick(p.back, theme.popup.back)),
             popup_text: c(pick(p.text, theme.popup.text)),
@@ -143,7 +166,7 @@ impl Look {
             text_scale: glossa_core::config::clamp_text_scale(cfg.appearance.text_scale),
             icon_scale: cfg.appearance.icon_scale.clamp(0.75, 3.0),
             // A backdrop replaces the transparency slider for the body.
-            window_alpha: if window_backdrop != Backdrop::None {
+            window_alpha: if !alpha || window_backdrop != Backdrop::None {
                 1.0
             } else {
                 1.0 - cfg.appearance.window_transparency.min(90) as f32 / 100.0
@@ -151,6 +174,9 @@ impl Look {
             window_backdrop,
             popup_backdrop,
             overlay_back,
+            solid_edit,
+            solid_popup,
+            secondary_text,
             theme,
         }
     }
@@ -164,7 +190,7 @@ impl Look {
     }
 
     pub fn weak_text(&self) -> Color32 {
-        c(self.theme.window.text_disabled)
+        self.secondary_text
     }
 
     pub fn icon(&self, state: WidgetState) -> Color32 {
@@ -189,6 +215,17 @@ impl Look {
     /// Leave enough contrast to distinguish controls on a clear backdrop.
     pub fn control_fill(&self, colour: Color) -> Color32 {
         c(colour).gamma_multiply((f32::from(self.window_back().a()) / 255.0).max(0.45))
+    }
+
+    /// Light panels on a light theme stay raised instead of looking like
+    /// dimmed fields. Retain the backdrop when the user thins the window.
+    pub fn section_fill(&self) -> Color32 {
+        if self.theme.dark {
+            self.text().gamma_multiply(0.05)
+        } else {
+            let strength = (f32::from(self.window_back().a()) / 255.0).max(0.28);
+            Color32::WHITE.gamma_multiply(0.70 * strength)
+        }
     }
 
     pub fn edit_back(&self) -> Color32 {
@@ -229,7 +266,7 @@ impl Look {
         if blurred {
             self.popup_fill(cfg, blurred)
         } else {
-            self.popup_back.to_opaque()
+            self.solid_popup
         }
     }
 
@@ -250,13 +287,14 @@ impl Look {
         // offsets, which blurs text and multiplies glyph atlas memory at 1x
         // scaling.
         v.text_options.subpixel_binning = ctx.pixels_per_point() > 1.25;
-        v.panel_fill = c(t.window.back);
+        v.panel_fill = self.window_back();
+        v.weak_text_color = Some(self.weak_text());
         v.window_fill = self.in_window_overlay_fill();
         v.window_stroke = Stroke::new(t.metrics.border_width, c(t.window.border));
         v.window_corner_radius = win_radius;
         v.menu_corner_radius = CornerRadius::same(self.overlay_radius().round() as u8);
-        v.extreme_bg_color = c(t.edit.normal.back);
-        v.text_edit_bg_color = Some(c(t.edit.normal.back));
+        v.extreme_bg_color = self.edit_back();
+        v.text_edit_bg_color = Some(self.edit_back());
         v.faint_bg_color = self.control_fill(t.window.client_back);
         v.code_bg_color = v.faint_bg_color;
         v.hyperlink_color = c(t.link);
@@ -297,18 +335,12 @@ impl Look {
             v.widgets.active.fg_stroke.color = c(t.window.text);
         }
         // Labels, separators and frames.
-        v.widgets.noninteractive.bg_fill = c(t.window.back);
-        v.widgets.noninteractive.weak_bg_fill = c(t.window.client_back);
+        v.widgets.noninteractive.bg_fill = self.window_back();
+        v.widgets.noninteractive.weak_bg_fill = v.faint_bg_color;
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, c(t.window.group_box));
         v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, c(t.window.text));
         v.widgets.noninteractive.corner_radius = radius;
 
-        if self.window_alpha < 1.0 {
-            let a = self.window_alpha;
-            v.panel_fill = v.panel_fill.gamma_multiply(a);
-            v.extreme_bg_color = v.extreme_bg_color.gamma_multiply(a.max(0.3));
-            v.text_edit_bg_color = v.text_edit_bg_color.map(|c| c.gamma_multiply(a.max(0.3)));
-        }
         let fluent = t.metrics.controls == ControlStyle::Fluent;
         let mac = t.metrics.controls == ControlStyle::Mac;
         if fluent {
@@ -528,6 +560,35 @@ mod tests {
         let translucent = from32(c(Color::rgba(10, 20, 30, 200)));
         assert_eq!(translucent.a, 200);
         assert!((translucent.b as i32 - 30).abs() <= 1);
+    }
+
+    #[test]
+    fn transparent_surfaces_keep_the_original_palette_for_opaque_windows() {
+        let mut cfg = glossa_core::Config::default();
+        cfg.appearance.window_transparency = 70;
+        cfg.appearance.backdrop = Backdrop::Acrylic;
+        cfg.appearance.backdrop_opacity = 0;
+        cfg.appearance.popup.backdrop = Backdrop::Mica;
+        cfg.appearance.popup.backdrop_opacity = 0;
+        cfg.appearance.custom_frame = true;
+        for t in glossa_core::theme::builtin::all() {
+            let look = Look::new(t.clone(), &cfg);
+            assert_eq!(look.overlay_back, c(t.window.back.with_alpha(255)));
+            assert_eq!(look.solid_edit, c(t.edit.normal.back.with_alpha(255)));
+            assert_eq!(look.floating_surface_fill(&cfg.appearance.popup, false), c(t.popup.back.with_alpha(255)));
+            let solid = Look::for_window(t, &cfg, false);
+            assert_eq!(solid.window_back(), solid.overlay_back);
+            assert_eq!(solid.edit_back(), solid.solid_edit);
+            assert_eq!(solid.window_backdrop, Backdrop::None);
+            assert_eq!(solid.popup_backdrop, Backdrop::None);
+        }
+    }
+
+    #[test]
+    fn accent_text_uses_the_more_readable_ink() {
+        for accent in [Color::rgb(235, 87, 42), Color::grey(119), Color::rgb(0, 60, 170)] {
+            assert!(from32(text_on(c(accent))).contrast(accent) >= glossa_core::theme::MIN_TEXT_CONTRAST);
+        }
     }
 
     #[test]

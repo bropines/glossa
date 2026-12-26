@@ -43,7 +43,7 @@ pub fn show(ui: &mut egui::Ui, look: &Look, cfg: &glossa_core::Config, height: f
         format!("{:.0} x {:.0}", popup_cfg.max_width, popup_cfg.max_height)
     };
     let badge = Rect::from_min_max(pos2(keys.right() + 4.0, top.center().y - 12.0), pos2(right, top.center().y + 12.0));
-    p.rect_filled(badge, 5, look.window_back().to_opaque());
+    p.rect_filled(badge, 5, look.overlay_back);
     p.with_clip_rect(badge).text(
         badge.center(),
         egui::Align2::CENTER_CENTER,

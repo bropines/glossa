@@ -1149,7 +1149,17 @@ pub mod builtin {
             success: Color::rgb(0x3f, 0xb9, 0x50),
             ai: AI_BLUE,
             popup: PopupStyle::default(),
-            metrics: Metrics::default(),
+            // Compact like the original palette, with stable hit targets,
+            // floating scrollbars and rounded menus on all three variants.
+            metrics: Metrics {
+                controls: ControlStyle::Fluent,
+                button_radius: 6.0,
+                window_radius: 9.0,
+                window_radius_corners: RadiusCorners::All,
+                control_height: 28.0,
+                overlay_radius: 8.0,
+                ..Metrics::default()
+            },
             fonts: Fonts::default(),
             backdrop: BackdropStyle::default(),
         }
@@ -1264,9 +1274,6 @@ pub mod builtin {
         t.popup.back = Color::rgb(0x0d, 0x11, 0x17);
         t.popup.text = Color::rgb(0xe6, 0xed, 0xf3);
         t.popup.frame = Color::rgb(0x2d, 0xd4, 0xbf);
-        t.metrics.button_radius = 4.0;
-        t.metrics.window_radius = 8.0;
-        t.metrics.window_radius_corners = RadiusCorners::All;
         t
     }
 
@@ -1856,11 +1863,13 @@ mod tests {
         assert_eq!(dark.accent, builtin::WINDOWS_BLUE.light2);
         assert_eq!(builtin::fluent_light().accent, builtin::WINDOWS_BLUE.dark1);
         assert!(builtin::NAMES.iter().all(|n| builtin::by_name(n).is_some_and(|t| t.name == *n)));
-        // Every other theme keeps the classic shapes and sizes.
         for t in [builtin::glossa_dark(), builtin::glossa_light(), builtin::glossa_midnight()] {
-            assert_eq!(t.metrics.controls, ControlStyle::Classic, "{}", t.name);
-            assert_eq!((t.metrics.control_height, t.metrics.overlay_radius), (0.0, 0.0), "{}", t.name);
+            assert_eq!(t.metrics.controls, ControlStyle::Fluent, "{}", t.name);
+            assert_eq!((t.metrics.control_height, t.metrics.overlay_radius), (28.0, 8.0), "{}", t.name);
         }
+        let classic = Theme::from_classic_value(&serde_json::json!({"Window":{"Normal":{"Back":"20"}}})).unwrap();
+        assert_eq!(classic.metrics.controls, ControlStyle::Classic);
+        assert_eq!(classic.metrics.control_height, 0.0);
     }
 
     #[test]
