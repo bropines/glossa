@@ -107,6 +107,17 @@ pub fn open(app: &mut GlossaApp, text: String, cursor: Option<(i32, i32)>) {
     let now = Instant::now();
     // A language list left open by the last popup goes with it.
     crate::dropdown::close(&app.ctx, target_menu_id());
+    tracing::debug!(
+        job,
+        chars = text.chars().count(),
+        ?pos,
+        ?cursor_px,
+        min_w,
+        main_visible = app.main_visible,
+        activate_on_open = app.cfg.appearance.popup.activate_on_open,
+        auto_position = app.cfg.appearance.popup.auto_position,
+        "popup opened"
+    );
     app.popup = Some(PopupState {
         source: text,
         job,
@@ -253,10 +264,14 @@ impl PopupState {
         self.partial = None;
         match result {
             Ok(o) => {
+                tracing::debug!(job, chars = o.translation.text.chars().count(), "popup translation ready");
                 self.outcome = Some(o);
                 self.error = None;
             }
-            Err(_) => self.error = message,
+            Err(e) => {
+                tracing::debug!(job, error = %e, "popup translation failed");
+                self.error = message;
+            }
         }
         self.last_hover = Instant::now();
     }
@@ -324,6 +339,7 @@ pub fn tick(app: &mut GlossaApp) {
     }
     let left = Duration::from_secs(delay as u64).saturating_sub(p.last_hover.elapsed());
     if left.is_zero() {
+        tracing::debug!(job = p.job, delay, "popup closed by auto-hide");
         app.popup = None;
     } else {
         app.ctx.request_repaint_after(left);
@@ -410,6 +426,7 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     app.round_child(POPUP_TITLE, radius);
     app.float_child(POPUP_TITLE);
     if close {
+        tracing::debug!(job = state.job, "popup closed");
         return;
     }
     // Fit the window to its content, and keep it on screen at its new size.
@@ -451,7 +468,12 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut PopupState) -> (bool, e
     app.text_zoom_wheel(ui, ui.ctx().content_rect());
     let look = app.look.clone();
     let cfg = app.cfg.appearance.popup.clone();
-    let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested());
+    let key_escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let vp_close = ui.input(|i| i.viewport().close_requested());
+    if key_escape || vp_close {
+        tracing::debug!(job = st.job, key_escape, vp_close, "popup close requested");
+    }
+    let mut close = key_escape || vp_close;
     // A screenshot shows the popup as it looks under the pointer, with its
     // service strip.
     let hovered_now = ui.input(|i| i.pointer.has_pointer()) || app.launch.screenshot.is_some();
