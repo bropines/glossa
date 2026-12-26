@@ -70,7 +70,7 @@ impl MainState {
 
 pub struct GlossaApp {
     pub engine: Engine,
-    events: Receiver<Event>,
+    events: Option<Receiver<Event>>,
     pub cfg: Config,
     pub look: Look,
     pub fonts: Fonts,
@@ -98,7 +98,7 @@ pub struct GlossaApp {
     pub server_error: Option<String>,
     /// Where the long-lived parts go back when the GUI unloads.
     slot: Rc<RefCell<Option<crate::Shell>>>,
-    wake: Arc<crate::Wake>,
+    pub(crate) wake: Arc<crate::Wake>,
     /// Events that woke the GUI, acted on in the first frame.
     pending: Vec<crate::tray::Pending>,
     /// Closing the window to unload the graphics, not to quit.
@@ -210,7 +210,6 @@ impl GlossaApp {
         fonts.install_base(&ctx, &cfg.appearance.font_family, &look.theme);
         *shell.wake.ctx.lock() = Some(ctx.clone());
 
-        let events = engine.subscribe();
         let (tasks_tx, tasks) = mpsc::channel();
         let session = Session::detect();
         // A Wayland session may still run an X11 window through XWayland.
@@ -226,7 +225,7 @@ impl GlossaApp {
             locale: engine.locale(),
             main: MainState::new(&cfg),
             engine,
-            events,
+            events: Some(shell.events),
             cfg,
             look,
             fonts,
@@ -876,7 +875,7 @@ impl GlossaApp {
         if let Some(scale) = unsaved_zoom {
             self.cfg.appearance.text_scale = scale;
         }
-        self.look = Look::new(self.engine.current_theme(), &self.cfg);
+        self.look = Look::for_window(self.engine.current_theme(), &self.cfg, self.transparent_root);
         self.look.apply(&self.ctx, self.cfg.appearance.ui_scale);
         self.fonts.install_base(&self.ctx, &self.cfg.appearance.font_family, &self.look.theme);
         self.backdrop_dirty = true;
@@ -1191,7 +1190,7 @@ impl eframe::App for GlossaApp {
             if !self.separate_main && !self.main_visible {
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(false));
             }
-            if let Some(text) = self.launch.popup_text.clone() {
+            if let Some(text) = self.launch.popup_text.take() {
                 crate::popup::open(self, text, None);
             }
             self.announce_update();
@@ -1208,7 +1207,7 @@ impl eframe::App for GlossaApp {
                 }
             }
         }
-        while let Ok(ev) = self.events.try_recv() {
+        while let Some(ev) = self.events.as_ref().and_then(|events| events.try_recv().ok()) {
             self.handle_event(ev);
         }
         while let Ok(task) = self.tasks.try_recv() {
@@ -1424,6 +1423,7 @@ impl eframe::App for GlossaApp {
         *self.wake.ctx.lock() = None;
         let shell = crate::Shell {
             engine: self.engine.clone(),
+            events: self.events.take().expect("the GUI returns its subscription to the shell once"),
             hotkeys: self.hotkeys.take(),
             hotkey_errors: std::mem::take(&mut self.hotkey_errors),
             tray: self.tray.take(),

@@ -316,6 +316,7 @@ fn results(app: &GlossaApp, query: &str, draft: &glossa_core::Config) -> Vec<Hit
             "options.exceptions.smart",
         ],
     );
+    add(Page::Advanced, "diagnostics.title", &["diagnostics.hint", "diagnostics.start", "diagnostics.folder"]);
     add(
         Page::Advanced,
         "options.advanced.group",
@@ -330,7 +331,11 @@ fn results(app: &GlossaApp, query: &str, draft: &glossa_core::Config) -> Vec<Hit
             "options.extra.zoom",
         ],
     );
-    add(Page::Advanced, "options.advanced.mouse_mode_group", &["options.advanced.mouse_ctrl_only"]);
+    add(
+        Page::Advanced,
+        "options.advanced.mouse_mode_group",
+        &["options.advanced.mouse_ctrl_only", "options.advanced.mouse_fallback_copy"],
+    );
     add(Page::Advanced, tray, &["options.tray.click", "options.tray.double_click", "options.tray.middle_click"]);
     add(
         Page::Modules,

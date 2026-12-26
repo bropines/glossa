@@ -12,6 +12,7 @@ mod app_menu;
 mod bidi;
 mod chrome;
 mod code_editor;
+mod diagnostics;
 mod dictionary;
 mod dropdown;
 mod errors;
@@ -288,6 +289,9 @@ fn parse_args() -> Launch {
 /// that must keep working from the tray.
 pub struct Shell {
     pub engine: Engine,
+    /// There must be only one subscription across the two loops. An idle
+    /// listener left behind during a GUI run retains every streaming prefix.
+    pub events: std::sync::mpsc::Receiver<glossa_engine::Event>,
     pub hotkeys: Option<glossa_platform::HotkeyService>,
     /// Hotkeys that failed, kept as data and put into words when shown,
     /// so they follow the interface language.
@@ -369,7 +373,7 @@ fn login_route(task: bool, opted_in: bool, ordinary_token: bool) -> LoginRoute {
 }
 
 fn main() -> eframe::Result<()> {
-    let launch = parse_args();
+    let mut launch = parse_args();
     if launch.screenshot.is_some() {
         screenshot::watchdog();
     }
@@ -520,9 +524,6 @@ fn main() -> eframe::Result<()> {
     let wake = Arc::new(Wake { ctx: parking_lot::Mutex::new(None), idle: pump.waker() });
     let shell = build_shell(engine.clone(), wake.clone());
     let slot: Rc<RefCell<Option<Shell>>> = Rc::new(RefCell::new(Some(shell)));
-    // Engine events seen while no GUI is loaded (the control API asking for
-    // an action).
-    let idle_events = engine.subscribe();
     // Linux and the BSDs: the same actions on the session bus. Like the
     // instance lock it lives as long as the process, GUI loaded or not;
     // its calls arrive as engine events, as the control API's do.
@@ -556,17 +557,20 @@ fn main() -> eframe::Result<()> {
         // Start in the tray with nothing loaded, and come back here whenever
         // the GUI unloads itself.
         if can_unload && !(first && (start_visible || launch.popup_text.is_some())) {
-            while idle_events.try_recv().is_ok() {}
+            engine.trim_idle_caches();
             glossa_platform::idle::trim_working_set();
             tracing::debug!("graphics unloaded; waiting in the tray");
             let mut asked_to_quit = false;
-            let woke = pump.run_until(|| {
-                let mut guard = slot.borrow_mut();
-                let Some(shell) = guard.as_mut() else { return true };
-                collect_wake_events(shell, &idle_events);
-                asked_to_quit = shell.quit;
-                shell.quit || !shell.pending.is_empty()
-            });
+            let woke = pump.run_until_with_pressure(
+                || {
+                    let mut guard = slot.borrow_mut();
+                    let Some(shell) = guard.as_mut() else { return true };
+                    collect_wake_events(shell);
+                    asked_to_quit = shell.quit;
+                    shell.quit || !shell.pending.is_empty()
+                },
+                || engine.release_idle_resources(),
+            );
             if !woke || asked_to_quit {
                 break;
             }
@@ -589,7 +593,11 @@ fn main() -> eframe::Result<()> {
             ..Default::default()
         };
         choose_renderer(&mut options, cfg.appearance.renderer, style::needs_transparent_root(&cfg));
+        // The command-line text belongs to this invocation, not to every
+        // later hotkey that wakes the renderer.
+        let initial_popup = launch.popup_text.take();
         let mut this_launch = launch.clone();
+        this_launch.popup_text = initial_popup;
         this_launch.hidden = !start_visible;
         let app_slot = slot.clone();
         // The window toolkit panics rather than returns when a library it
@@ -751,6 +759,7 @@ fn build_shell(engine: Engine, wake: Arc<Wake>) -> Shell {
         (None, None)
     };
     let mut shell = Shell {
+        events: engine.subscribe(),
         engine,
         hotkeys,
         hotkey_errors,
@@ -857,7 +866,7 @@ pub fn hotkey_error_text(
 }
 
 /// Gather what should wake the GUI while it is unloaded.
-fn collect_wake_events(shell: &mut Shell, events: &std::sync::mpsc::Receiver<glossa_engine::Event>) {
+fn collect_wake_events(shell: &mut Shell) {
     if let Some(h) = shell.hotkeys.as_mut() {
         while let Some((a, text)) = h.poll_with_text() {
             if text.is_some() {
@@ -919,7 +928,7 @@ fn collect_wake_events(shell: &mut Shell, events: &std::sync::mpsc::Receiver<glo
             shell.pending.push(tray::Pending::Task(task));
         }
     }
-    while let Ok(ev) = events.try_recv() {
+    while let Ok(ev) = shell.events.try_recv() {
         match ev {
             glossa_engine::Event::Action { action, text } => {
                 if action == Action::Quit {
@@ -1064,16 +1073,19 @@ fn init_logging(paths: &Paths) {
     let filter =
         tracing_subscriber::EnvFilter::try_from_env("GLOSSA_LOG").unwrap_or_else(|_| "info,glossa=debug".into());
     let _ = std::fs::create_dir_all(&paths.cache_dir);
+    use tracing_subscriber::prelude::*;
+    let registry = tracing_subscriber::registry().with(diagnostics::SupportTrace.with_filter(
+        tracing_subscriber::filter::filter_fn(|m| {
+            m.target().starts_with("glossa") && *m.level() <= tracing::Level::DEBUG
+        }),
+    ));
+    let layer = tracing_subscriber::fmt::layer().with_ansi(false);
     match std::fs::OpenOptions::new().create(true).append(true).open(paths.log_file()) {
         Ok(file) => {
-            let _ = tracing_subscriber::fmt()
-                .with_env_filter(filter)
-                .with_ansi(false)
-                .with_writer(std::sync::Mutex::new(file))
-                .try_init();
+            let _ = registry.with(layer.with_writer(std::sync::Mutex::new(file)).with_filter(filter)).try_init();
         }
         Err(_) => {
-            let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+            let _ = registry.with(layer.with_filter(filter)).try_init();
         }
     }
 }

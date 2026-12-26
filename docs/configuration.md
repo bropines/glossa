@@ -54,6 +54,7 @@ data: /home/me/.config/glossa  (portable: false)
 | `models/` | local data | Files modules download (models, dictionaries), one folder per module ([modules/README.md](modules/README.md#assets)). Windows `%LOCALAPPDATA%\Glossa\models`, Linux `~/.local/share/glossa/models`, macOS `~/Library/Application Support/Glossa/models`; `models/` in the data folder for a portable copy or `GLOSSA_HOME`. |
 | `remote-desktop-token` | data | Wayland only: the desktop's permission for Glossa to copy and paste through the RemoteDesktop portal, so it asks once. Delete it, or revoke the permission in the desktop's settings, to be asked again. |
 | `control-api.json`, `control-api.lock` | data | There while a control API runs for this data folder: the address it really listens on, its process id and a secret for this run, readable by you alone. `glossa-cli` finds the running Glossa by it and checks who answers before it sends the token ([control-api.md](control-api.md#how-glossa-cli-finds-glossa)). Removed when Glossa quits; one left by a crash is removed by the next command. Never copy it to another machine or folder. |
+| `diagnostics/glossa-diagnostic-*.log` | cache | One local file per session started under Options → Advanced → Diagnostics. |
 | `glossa.log` | cache | The desktop program's log. `GLOSSA_LOG` sets how much goes into it ([cli.md](cli.md#environment-variables)). |
 | `modules/` | cache | Module caches; unpacked pot-app `.potext` archives under `modules/potext/`. |
 | `oneocr/` | cache | The OneOCR engine's libraries, copied from the Snipping Tool ([ocr.md](ocr.md)). |
@@ -64,6 +65,21 @@ Themes, locales and modules are also looked for next to the executable
 (`themes/`, `locales/`, `modules/`) and, for a Unix install, in
 `<prefix>/share/glossa/`. Files in the data folder are read last, so yours
 win over shipped ones of the same name.
+
+### Recording a problem
+
+In **Options → Advanced → Diagnostics**, choose **Start diagnostics**.
+Reproduce the problem, then choose **Stop recording** and **Open log folder**.
+The file name appears under the buttons. Recording continues while the
+application is in the tray and stops automatically after ten minutes or
+about 2 MB. Restarting Glossa leaves it off.
+
+The file includes the version, display sizes and scale, timestamps,
+component names, source line numbers and selected event labels and
+counters. It omits arbitrary messages, selected text, translations,
+clipboard contents and credentials. Events may be dropped under load.
+Check the file before sharing it. Nothing is sent automatically.
+The ordinary `glossa.log` is separate and can contain more detail.
 
 ## How the file is read and written
 
@@ -514,7 +530,7 @@ Mouse mode*.
 | `enabled` | bool | `false` | Mouse mode on. Also toggled by the `toggle_mouse_mode` action, which a tray click runs by default (see [`[tray]`](#tray)). |
 | `behaviour` | `"show_icon"`, `"show_translation"`, `"show_translation_and_read"` | `"show_icon"` | After a selection: show a small button by the pointer, show the translation straight away, or show it and read it aloud. |
 | `ctrl_only` | bool | `false` | React only while Ctrl is held. |
-| `fallback_to_copy` | bool | `true` | When UI Automation (or Accessibility) returns no selected text — common in Electron apps such as Discord and some browsers — fall back to the configured copy shortcut. Terminals and excluded windows are still skipped. |
+| `fallback_to_copy` | bool | `false` | When UI Automation (or Accessibility) returns no selected text — common in Electron apps such as Discord and some browsers — fall back to the configured copy shortcut. Terminals and excluded windows are still skipped. |
 | `tray_click_toggles` | bool | — | Old: read from older files and moved into `[tray] click` (`false` becomes `"show_main_window"`), then dropped. |
 
 ### `[tray]`

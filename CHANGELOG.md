@@ -7,14 +7,20 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
-## [0.2.3] - 2026-12-22
+## [0.2.3] - 2026-12-26
 
 ### Added
 
-- Mouse mode now supports falling back to the configured copy shortcut (`[mouse_mode] fallback_to_copy`, enabled by default, toggleable in Options → Advanced → Mouse mode) when UI Automation reports no selection, helping Electron and browser apps such as Discord and Firefox while still skipping terminals and excluded windows.
+- **Screen translation and games.** The welcome guide lets you assign keys for translating a region, the whole screen or changing subtitles. You can select text on a translated picture and change the target language.
+- **Diagnostics.** In Options → Advanced, start a local recording, reproduce the issue and stop. A separate support file records event types, timings and display geometry without the text you selected or translated. No automatic uploads.
+- **Display changes.** Popups recover from disconnected monitors, respect work areas and fit oversized saved dimensions. Windows checks the actual popup after the first frame without taking focus.
+- **Appearance.** Refreshed the built-in Glossa themes, settings cards and contrast. Fixed transparent panels on Wayland and black backgrounds behind floating controls.
+- **Idle memory.** The tray and desktop share a single event queue. Windows lowers background priorities while waiting in the tray and releases cached resources under memory pressure.
+- Mouse mode now supports falling back to the configured copy shortcut (`[mouse_mode] fallback_to_copy`, off by default, toggleable in Options → Advanced → Mouse mode) when UI Automation reports no selection, helping Electron and browser apps such as Discord and Firefox while still skipping terminals and excluded windows.
 
 ### Fixed
 
+- A popup passed on the command line is no longer translated again on every graphics wake.
 - On native Wayland, opening the main window after starting hidden (`startup_action = "minimize_to_tray"`) now requests a UI pass (`RequestPaintWhileHidden`) while no child viewport is shown, so `ShowMain` and second launches open the `glossa-main` window instead of staying stuck in `update_logic_only`.
 - Stopped the welcome guide from sending `ViewportCommand::Minimized(false)` on native Wayland, silencing winit's `Unminimizing is ignored on Wayland.` warning on first run.
 - Prevented `--screenshot inplace` from closing on focus loss before the screenshot is captured.

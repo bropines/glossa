@@ -32,14 +32,14 @@ fn group<R>(ui: &mut egui::Ui, look: &crate::style::Look, title: &str, add: impl
     }
     let frame = egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(14, 12))
-        .corner_radius(look.theme.metrics.button_radius)
-        .fill(look.text().gamma_multiply(0.035))
-        .stroke(egui::Stroke::new(1.0, if selected { look.accent() } else { look.border().gamma_multiply(0.65) }));
+        .corner_radius(look.overlay_radius())
+        .fill(look.section_fill())
+        .stroke(egui::Stroke::new(1.0, if selected { look.accent() } else { look.text().gamma_multiply(0.10) }));
     frame
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 7.0;
-            ui.label(RichText::new(title).strong().color(look.text()).size(look.theme.fonts.size * 1.16));
+            ui.label(RichText::new(title).strong().color(look.text()).size((look.theme.fonts.size * 1.33).round()));
             ui.add_space(1.0);
             add(ui)
         })
@@ -730,7 +730,12 @@ fn body(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) -> bool {
         });
     } else {
         let nav_width = (ui.available_width() * 0.235).clamp(210.0, 280.0);
-        egui::Panel::left("opt-nav").exact_size(nav_width).resizable(false).show(ui, |ui| {
+        let nav_fill = look
+            .window_back()
+            .lerp_to_gamma(look.accent().gamma_multiply(f32::from(look.window_back().a()) / 255.0), 0.045);
+        let nav_frame =
+            egui::Frame::side_top_panel(ui.style()).fill(nav_fill).inner_margin(egui::Margin::symmetric(10, 4));
+        egui::Panel::left("opt-nav").frame(nav_frame).exact_size(nav_width).resizable(false).show(ui, |ui| {
             ui.add_space(8.0);
             st.search.field(app, ui);
             ui.add_space(5.0);
@@ -829,7 +834,7 @@ fn page_icon(ui: &mut egui::Ui, page: Page, size: f32) {
 fn nav_row(ui: &mut egui::Ui, look: &crate::style::Look, page: Page, name: &str, chosen: bool) -> egui::Response {
     let height = ui.spacing().interact_size.y.max(30.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
-    let radius = look.theme.metrics.button_radius;
+    let radius = look.overlay_radius();
     let text = look.text();
     let veil = |a: u8| Color32::from_rgba_unmultiplied(text.r(), text.g(), text.b(), a);
     let mac = look.theme.metrics.controls == glossa_core::theme::ControlStyle::Mac;
@@ -838,7 +843,7 @@ fn nav_row(ui: &mut egui::Ui, look: &crate::style::Look, page: Page, name: &str,
         ui.painter().rect_filled(rect, radius, look.accent());
         colour = crate::style::text_on(look.accent());
     } else if chosen {
-        ui.painter().rect_filled(rect, radius, veil(22));
+        ui.painter().rect_filled(rect, radius, look.accent().gamma_multiply(if look.theme.dark { 0.18 } else { 0.12 }));
         let bar = egui::Rect::from_center_size(egui::pos2(rect.left() + 1.5, rect.center().y), vec2(3.0, 16.0));
         ui.painter().rect_filled(bar, egui::CornerRadius::same(2), look.accent());
     } else if resp.hovered() {
@@ -2555,6 +2560,10 @@ fn exceptions(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
 fn advanced(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     let look = app.look.clone();
     let d = &mut st.draft;
+    group(ui, &look, &app.t("diagnostics.title"), |ui| {
+        hint(ui, &look, &app.t("diagnostics.hint"));
+        crate::diagnostics::controls(app, ui);
+    });
     group(ui, &look, &app.t("options.advanced.group"), |ui| {
         row(ui, &app.t("options.advanced.browser"), |ui| {
             ui.add(

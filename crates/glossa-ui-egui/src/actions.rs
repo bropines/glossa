@@ -174,7 +174,7 @@ pub fn read_selection(cfg: &glossa_core::Config, action: Action) -> Option<Task>
         Err(e) => (None, Some(e)),
     };
     tracing::debug!(
-        chars = text.as_ref().map(|t| t.chars().count()),
+        chars = text.as_ref().map_or(0, |t| t.chars().count()),
         ?error,
         ms = started.elapsed().as_millis() as u64,
         "selection captured"
