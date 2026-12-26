@@ -27,6 +27,10 @@ struct Session {
     error: Option<String>,
 }
 
+pub fn recording() -> bool {
+    SESSION.lock().is_ok_and(|s| s.busy || s.tx.is_some())
+}
+
 pub struct SupportTrace;
 
 impl<S: Subscriber> Layer<S> for SupportTrace {

@@ -122,17 +122,31 @@ call the blocking versions of the same functions.
 
 ## The desktop app and memory
 
-The shell hands its single engine event receiver to the GUI and takes it
-back on unload. A second unbounded subscription waiting for the GUI to
-close would retain streaming text, audio and OCR results. Idle cleanup
+Each process consumes one engine event subscription. In single-process
+mode the shell hands that receiver to the GUI and takes it back on unload.
+A second idle subscription would retain streaming text, audio and OCR results. Idle cleanup
 discards expired module data and rebuildable Python discovery results.
 On Windows the message pump waits for a low-memory event alongside input,
 rearming after recovery. It temporarily requests EcoQoS and below-normal
 memory priority where supported, restoring previous values before dispatch.
 
-The separate [worker experiment](../experiments/ephemeral-ui/README.md)
-measures what a complete process exit might save and how long restarting
-takes. The shipped desktop still runs its engine and UI in one process.
+On Windows the tray host normally launches a disposable copy of the same
+executable for the windows. The host owns the instance lock, API, tray,
+hotkeys, update schedule and provider jobs. The window client has its own
+engine state for UI queries, settings, history and module management.
+Translation, detection, dictionary, OCR and speech jobs use the host via
+two inherited pipes. Each frame has a type byte, a little-endian u32 length
+and up to 256 MiB of payload. Images and audio stay binary. A reader and
+writer on each side keep blocking pipe operations off the window thread.
+Changes to shared files notify the peer to reload them without echoing
+the change. An input acknowledged by the window client is never replayed.
+
+On normal unload the client flushes history and exits. On a crash the host
+cancels its outstanding jobs and can open a fresh client on the next action.
+Startup failure falls back to local windows. Other platforms, screenshot
+mode, a missing tray, disabled unloading and in-memory session history
+retain the single-process path. Run `scripts/windows-resident-smoke.ps1
+-Bin dist/windows` with both Windows binaries to exercise the lifecycle.
 
 The goal is a resident cost close to the classic program's. The app is split
 in two:
@@ -143,7 +157,7 @@ in two:
 - **The GUI**, eframe with its OpenGL (or wgpu) context, fonts and windows,
   which is the expensive part (≈75 MB with OpenGL).
 
-When no window has been visible for `appearance.unload_graphics_after_secs`
+On Windows, when no window has been visible for `appearance.unload_graphics_after_secs`
 (default 45), the GUI shuts down completely and the process waits in a plain
 message loop (`glossa-platform::idle`), with its working set trimmed. A
 hotkey, a tray click or a control-API or D-Bus call brings it back in a few

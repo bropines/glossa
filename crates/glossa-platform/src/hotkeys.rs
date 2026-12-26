@@ -30,7 +30,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use glossa_core::{Action, Hotkey};
 
 /// Why a hotkey could not be set up.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum HotkeyError {
     /// The session cannot have global hotkeys at all (Wayland without the
     /// GlobalShortcuts portal).

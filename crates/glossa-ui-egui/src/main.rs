@@ -37,6 +37,7 @@ mod popup;
 mod presets;
 mod preview;
 mod reader;
+mod resident;
 mod rich;
 mod screenshot;
 mod scroll;
@@ -373,7 +374,8 @@ fn login_route(task: bool, opted_in: bool, ordinary_token: bool) -> LoginRoute {
 }
 
 fn main() -> eframe::Result<()> {
-    let mut launch = parse_args();
+    let worker = resident::bootstrap();
+    let mut launch = worker.as_ref().map_or_else(parse_args, resident::Start::launch);
     if launch.screenshot.is_some() {
         screenshot::watchdog();
     }
@@ -443,7 +445,7 @@ fn main() -> eframe::Result<()> {
     // request to the running one over a local pipe or socket (the control
     // API only as a fallback) and leaves.
     let mut instance = None;
-    if launch.screenshot.is_none() {
+    if launch.screenshot.is_none() && worker.is_none() {
         use glossa_platform::instance::{self, Instance, Message};
         match instance::acquire(&paths) {
             Instance::Primary(guard) => instance = Some(guard),
@@ -489,7 +491,7 @@ fn main() -> eframe::Result<()> {
     // The daily look for a newer version, when the user switched it on. It
     // lives as long as the process, like the engine, and a run that only
     // renders a screenshot must not touch the network.
-    if launch.screenshot.is_none() {
+    if launch.screenshot.is_none() && worker.is_none() {
         engine.start_update_schedule();
     }
 
@@ -522,7 +524,10 @@ fn main() -> eframe::Result<()> {
 
     let pump = glossa_platform::idle::IdlePump::for_current_thread();
     let wake = Arc::new(Wake { ctx: parking_lot::Mutex::new(None), idle: pump.waker() });
-    let shell = build_shell(engine.clone(), wake.clone());
+    let mut shell = build_shell(engine.clone(), wake.clone(), worker.is_some());
+    if let Some(start) = worker {
+        resident::connect(&mut shell, start);
+    }
     let slot: Rc<RefCell<Option<Shell>>> = Rc::new(RefCell::new(Some(shell)));
     // Linux and the BSDs: the same actions on the session bus. Like the
     // instance lock it lives as long as the process, GUI loaded or not;
@@ -550,13 +555,18 @@ fn main() -> eframe::Result<()> {
                     slot.borrow().as_ref().is_some_and(|s| s.tray.is_none())
                 }
             });
+    let mut split = can_unload
+        && !(cfg.history.enabled && cfg.history.clear_on_exit)
+        && cfg.appearance.unload_graphics_after_secs > 0
+        && slot.borrow().as_ref().is_some_and(|s| s.tray.is_some())
+        && std::env::var_os("GLOSSA_SINGLE_PROCESS").is_none();
     let mut first = true;
     let mut window_failed = false;
 
     loop {
         // Start in the tray with nothing loaded, and come back here whenever
         // the GUI unloads itself.
-        if can_unload && !(first && (start_visible || launch.popup_text.is_some())) {
+        if can_unload && !resident::is_ui() && !(first && (start_visible || launch.popup_text.is_some())) {
             engine.trim_idle_caches();
             glossa_platform::idle::trim_working_set();
             tracing::debug!("graphics unloaded; waiting in the tray");
@@ -565,7 +575,7 @@ fn main() -> eframe::Result<()> {
                 || {
                     let mut guard = slot.borrow_mut();
                     let Some(shell) = guard.as_mut() else { return true };
-                    collect_wake_events(shell);
+                    collect_wake_events(shell, None);
                     asked_to_quit = shell.quit;
                     shell.quit || !shell.pending.is_empty()
                 },
@@ -578,6 +588,22 @@ fn main() -> eframe::Result<()> {
                 slot.borrow().as_ref().is_some_and(|s| s.pending.iter().any(tray::Pending::wants_main_window));
         }
         first = false;
+        if split {
+            let mut slot = slot.borrow_mut();
+            let shell = slot.as_mut().unwrap();
+            match resident::run(shell, &pump, &launch, start_visible) {
+                Ok(()) if shell.quit => break,
+                Ok(()) => {
+                    launch.popup_text = None;
+                    start_visible = false;
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!("UI worker unavailable, using local windows: {e}");
+                    split = false;
+                }
+            }
+        }
 
         let cfg = engine.config();
         let viewport = main_viewport(&cfg).with_visible(start_visible);
@@ -632,6 +658,12 @@ fn main() -> eframe::Result<()> {
             window_failed = true;
             break;
         }
+        if resident::is_ui() {
+            if let Some(shell) = slot.borrow().as_ref() {
+                resident::finish(shell);
+            }
+            return Ok(());
+        }
         let quit = slot.borrow().as_ref().is_none_or(|s| s.quit);
         if quit || !can_unload {
             break;
@@ -639,6 +671,9 @@ fn main() -> eframe::Result<()> {
         launch_once_only(&mut start_visible);
     }
 
+    if resident::is_ui() {
+        std::process::exit(1);
+    }
     let mut restart = false;
     let mut elevate = false;
     if let Some(shell) = slot.borrow_mut().take() {
@@ -717,7 +752,7 @@ fn sync_mouse_mode(shell: &mut Shell) {
     }
 }
 
-fn build_shell(engine: Engine, wake: Arc<Wake>) -> Shell {
+fn build_shell(engine: Engine, wake: Arc<Wake>, worker: bool) -> Shell {
     let wake_for_mouse = wake.clone();
     {
         let w = wake.clone();
@@ -725,18 +760,24 @@ fn build_shell(engine: Engine, wake: Arc<Wake>) -> Shell {
     }
     let cfg = engine.config();
     let mut hotkey_errors = Vec::new();
-    let hotkeys = match glossa_platform::HotkeyService::new() {
-        Ok(mut h) => {
-            let w = wake.clone();
-            h.set_waker(move || w.wake());
-            Some(h)
-        }
-        Err(e) => {
-            hotkey_errors.push((None, None, e));
-            None
+    let hotkeys = if worker {
+        None
+    } else {
+        match glossa_platform::HotkeyService::new() {
+            Ok(mut h) => {
+                let w = wake.clone();
+                h.set_waker(move || w.wake());
+                Some(h)
+            }
+            Err(e) => {
+                hotkey_errors.push((None, None, e));
+                None
+            }
         }
     };
-    let tray = {
+    let tray = if worker {
+        None
+    } else {
         let w = wake.clone();
         tray::Tray::new(Arc::new(move || w.wake()), &engine.locale(), &cfg.tray)
             .map_err(|e| tracing::warn!("no tray icon: {e}"))
@@ -746,8 +787,10 @@ fn build_shell(engine: Engine, wake: Arc<Wake>) -> Shell {
     if let Some(t) = tray.as_mut() {
         t.set_panels(tray_panels(&engine));
     }
-    refresh_autostart(&cfg);
-    let (server, server_error) = if cfg.server.enabled {
+    if !worker {
+        refresh_autostart(&cfg);
+    }
+    let (server, server_error) = if !worker && cfg.server.enabled {
         match glossa_engine::server::start(engine.clone()) {
             Ok(h) => (Some(h), None),
             Err(e) => {
@@ -866,10 +909,10 @@ pub fn hotkey_error_text(
 }
 
 /// Gather what should wake the GUI while it is unloaded.
-fn collect_wake_events(shell: &mut Shell) {
+fn collect_wake_events(shell: &mut Shell, visible: Option<bool>) {
     if let Some(h) = shell.hotkeys.as_mut() {
         while let Some((a, text)) = h.poll_with_text() {
-            if text.is_some() {
+            if text.is_some() || visible.is_some() {
                 shell.pending.push(tray::Pending::Action(a, text));
             } else if actions::needs_selection(a) {
                 // Read it now, before the windows exist (see `read_selection`).
@@ -884,14 +927,28 @@ fn collect_wake_events(shell: &mut Shell) {
     if let Some(t) = &shell.tray {
         for e in t.poll() {
             match e {
+                e @ (tray::TrayEvent::Action(Action::Quit)
+                | tray::TrayEvent::ToggleHotkeys
+                | tray::TrayEvent::ToggleMouseMode)
+                    if visible.is_some() =>
+                {
+                    shell.pending.push(tray::Pending::Tray(e))
+                }
                 tray::TrayEvent::Action(Action::Quit) => shell.quit = true,
                 tray::TrayEvent::ToggleMouseMode => toggle_mouse_mode(shell),
                 tray::TrayEvent::Click(kind, mark) => {
                     use tray::ClickPlan;
                     let cfg = shell.engine.config();
-                    // No GUI, so no main window showing.
-                    match tray::plan_click(&cfg.tray, kind, false, mouse::MouseHub::supported()) {
-                        ClickPlan::Nothing | ClickPlan::HideMain => {}
+
+                    match tray::plan_click(&cfg.tray, kind, visible.unwrap_or(false), mouse::MouseHub::supported()) {
+                        ClickPlan::Nothing => {}
+                        ClickPlan::HideMain => shell.pending.push(tray::Pending::Hide),
+                        ClickPlan::Quit if visible.is_some() => {
+                            shell.pending.push(tray::Pending::Action(Action::Quit, None))
+                        }
+                        ClickPlan::ToggleMouseMode if visible.is_some() => {
+                            shell.pending.push(tray::Pending::Tray(tray::TrayEvent::ToggleMouseMode))
+                        }
                         ClickPlan::Menu => {
                             if let Some(t) = &shell.tray {
                                 t.show_menu();
@@ -931,7 +988,7 @@ fn collect_wake_events(shell: &mut Shell) {
     while let Ok(ev) = shell.events.try_recv() {
         match ev {
             glossa_engine::Event::Action { action, text } => {
-                if action == Action::Quit {
+                if action == Action::Quit && visible.is_none() {
                     shell.quit = true;
                 } else {
                     shell.pending.push(tray::Pending::Action(action, text));
@@ -944,9 +1001,16 @@ fn collect_wake_events(shell: &mut Shell) {
                     t.set_locale(&shell.engine.locale());
                     t.set_panels(tray_panels(&shell.engine));
                 }
-                if matches!(ev, glossa_engine::Event::ModulesReloaded) {
+                if visible.is_some() || matches!(ev, glossa_engine::Event::ModulesReloaded) {
                     // Panel hotkeys follow which modules may run.
                     register_hotkeys(shell);
+                }
+                if let Some(t) = &shell.tray {
+                    let cfg = shell.engine.config();
+                    t.set_hotkeys_checked(cfg.hotkeys.enabled);
+                    t.set_clicks(&cfg.tray);
+                    let (accent, dark) = tray::look_of(&shell.engine);
+                    t.set_look(accent, dark, cfg.mouse_mode.enabled);
                 }
             }
             _ => {}

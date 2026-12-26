@@ -1069,7 +1069,7 @@ impl GlossaApp {
 
     /// Whether the control API is serving now (it starts with the program).
     pub fn server_running(&self) -> bool {
-        self.server.is_some()
+        self.server.is_some() || crate::resident::server_running()
     }
 
     /// The program is on its way out (Quit, the system ending it): windows
@@ -1147,6 +1147,8 @@ impl GlossaApp {
         let busy = self.main.busy || self.watch.is_some() || !self.toasts.is_empty() || self.ocr_background.is_some();
         if !glossa_platform::idle::IdlePump::supported()
             || self.launch.screenshot.is_some()
+            || (crate::resident::is_ui()
+                && (crate::diagnostics::recording() || (self.cfg.history.enabled && self.cfg.history.clear_on_exit)))
             || delay == 0
             || self.main_visible
             || needs_ui
@@ -1158,6 +1160,10 @@ impl GlossaApp {
         let since = *self.hidden_since.get_or_insert_with(Instant::now);
         let wait = Duration::from_secs(delay as u64);
         if since.elapsed() >= wait {
+            if crate::resident::is_ui() && (self.audio.is_playing() || self.engine.window_jobs_running()) {
+                self.ctx.request_repaint_after(Duration::from_secs(1));
+                return;
+            }
             tracing::debug!("nothing on screen for {delay} s; unloading the GUI");
             self.unloading = true;
             self.ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
@@ -1201,11 +1207,15 @@ impl eframe::App for GlossaApp {
             }
             for p in std::mem::take(&mut self.pending) {
                 match p {
+                    crate::tray::Pending::Hide => self.hide_main(),
                     crate::tray::Pending::Action(a, text) => self.perform(a, text),
                     crate::tray::Pending::Tray(e) => crate::tray::handle(self, e),
                     crate::tray::Pending::Task(t) => crate::actions::on_task(self, t),
                 }
             }
+        }
+        if !self.unloading {
+            crate::resident::poll(self);
         }
         while let Some(ev) = self.events.as_ref().and_then(|events| events.try_recv().ok()) {
             self.handle_event(ev);
@@ -1261,7 +1271,7 @@ impl eframe::App for GlossaApp {
         // Closing the main window hides it to the tray, when so configured.
         let close = ctx.input(|i| i.viewport().close_requested());
         if close && !self.quitting && !self.unloading {
-            if self.cfg.general.minimize_to_tray_on_close && self.tray.is_some() {
+            if self.cfg.general.minimize_to_tray_on_close && (self.tray.is_some() || crate::resident::is_ui()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.hide_main();
             } else if self.hold_quit() {
@@ -1273,7 +1283,7 @@ impl eframe::App for GlossaApp {
         if self.main_visible
             && !self.separate_main
             && self.cfg.general.minimize_to_tray_on_minimize
-            && self.tray.is_some()
+            && (self.tray.is_some() || crate::resident::is_ui())
             && ctx.input(|i| i.viewport().minimized).unwrap_or(false)
         {
             self.hide_main();
@@ -1314,6 +1324,7 @@ impl eframe::App for GlossaApp {
         if root_hidden_needs_ui && !child_shown {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::RequestPaintWhileHidden);
         }
+        crate::resident::visible(self.main_visible);
         self.maybe_unload(needs_ui);
         // Full windows make Glossa an ordinary app in the switcher; the popup
         // and the menu-bar icon alone do not.
@@ -1369,7 +1380,9 @@ impl eframe::App for GlossaApp {
                 // tray close and let the next pass create it again.
                 ctx.show_viewport_immediate(self.main_id(), crate::main_viewport(&self.cfg), |ui, _| {
                     if ui.input(|i| i.viewport().close_requested()) {
-                        if self.cfg.general.minimize_to_tray_on_close && self.tray.is_some() {
+                        if self.cfg.general.minimize_to_tray_on_close
+                            && (self.tray.is_some() || crate::resident::is_ui())
+                        {
                             self.hide_main();
                         } else {
                             self.quit();

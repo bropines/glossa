@@ -571,7 +571,9 @@ fn hotkeys(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette) {
 }
 
 fn hotkeys_available(app: &GlossaApp) -> bool {
-    app.cfg.hotkeys.enabled && app.hotkeys.as_ref().is_some_and(|h| !app.session.is_wayland() || h.uses_portal())
+    app.cfg.hotkeys.enabled
+        && (crate::resident::has_hotkeys()
+            || app.hotkeys.as_ref().is_some_and(|h| !app.session.is_wayland() || h.uses_portal()))
 }
 
 fn hotkey_status(app: &GlossaApp, ui: &mut egui::Ui, pal: &Palette) {

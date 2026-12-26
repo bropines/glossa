@@ -12,6 +12,7 @@ name = "glossa"
 path = "src/main.rs"
 
 [dependencies]
+serde = { workspace = true }
 glossa-core = { workspace = true }
 glossa-engine = { workspace = true }
 glossa-modules = { workspace = true }

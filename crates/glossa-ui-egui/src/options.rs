@@ -1114,7 +1114,7 @@ fn hotkeys(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
     // On Wayland the desktop portal may bind the hotkeys; without it, point
     // at a desktop shortcut instead.
     let portal = app.hotkeys.as_ref().is_some_and(|h| h.uses_portal());
-    if app.hotkeys.is_none() || (app.session.is_wayland() && !portal) {
+    if (app.hotkeys.is_none() && !crate::resident::has_hotkeys()) || (app.session.is_wayland() && !portal) {
         let cmd = |token: &str| {
             format!("{CURL} -s -H \"Authorization: Bearer {token}\" \"http://{}/v1/action/show_popup\"", d.server.bind)
         };

@@ -116,6 +116,7 @@ enum Release {
 
 /// Something that woke the GUI while it was unloaded.
 pub enum Pending {
+    Hide,
     Action(Action, Option<String>),
     Tray(TrayEvent),
     /// A step already done before the GUI came up (the selection, read

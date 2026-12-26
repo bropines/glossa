@@ -7,6 +7,13 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Changed
+
+- On Windows, Glossa normally runs its windows in a separate process.
+  Hiding them for the configured idle period releases that process and
+  its graphics driver. The tray, hotkeys and control API stay available,
+  even if a window crashes.
+
 ## [0.2.3] - 2026-12-26
 
 ### Added
