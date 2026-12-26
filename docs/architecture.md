@@ -122,6 +122,18 @@ call the blocking versions of the same functions.
 
 ## The desktop app and memory
 
+The shell hands its single engine event receiver to the GUI and takes it
+back on unload. A second unbounded subscription waiting for the GUI to
+close would retain streaming text, audio and OCR results. Idle cleanup
+discards expired module data and rebuildable Python discovery results.
+On Windows the message pump waits for a low-memory event alongside input,
+rearming after recovery. It temporarily requests EcoQoS and below-normal
+memory priority where supported, restoring previous values before dispatch.
+
+The separate [worker experiment](../experiments/ephemeral-ui/README.md)
+measures what a complete process exit might save and how long restarting
+takes. The shipped desktop still runs its engine and UI in one process.
+
 The goal is a resident cost close to the classic program's. The app is split
 in two:
 
