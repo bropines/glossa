@@ -19,7 +19,7 @@ file. Pick one in *Options → Appearance*; after editing a theme file, press
 | theme | looks like |
 |---|---|
 | **Glossa Dark**, **Glossa Light**, **Glossa Midnight** | Glossa's own. |
-| **Fluent Dark**, **Fluent Light** | Windows 11 (WinUI 3) apps: Segoe UI Variable on the Windows type ramp, 32 px controls, 4 px control and 8 px window and menu corners, hairline strokes, thin scroll bars, the Fluent neutral palette and the system accent colour ([research/fluent.md](research/fluent.md) lists every number and where it comes from). |
+| **Fluent Dark**, **Fluent Light** | Windows 11 (WinUI 3) apps with 32 px controls, 4 px control and 8 px window and menu corners, hairline strokes, thin scroll bars, the Fluent neutral palette and the system accent colour ([research/fluent.md](research/fluent.md) lists every number and where it comes from). |
 | **macOS Dark**, **macOS Light** | macOS apps, after AppKit's colours and metrics, with 8 pt corners on menus and the popup. |
 
 Themes from a classic QTranslate installation appear alongside them (see
@@ -121,13 +121,18 @@ a Fluent theme inherits it.
 
 ### Fonts
 
-`family` is the interface font. On Windows it is looked up by file name in
+All built-in themes use Inter Regular at 14 px at standard scale.
+Glossa embeds [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1)
+under the SIL Open Font License. Choose `family = "Inter"` to use the
+bundled face in a custom theme. An explicit choice in Options → Basics
+takes priority over the theme.
+
+`family` is the interface font. On Windows other fonts are looked up by file name in
 the Windows fonts folder, spaces ignored: `"Segoe UI"` finds `segoeui.ttf`,
 and for a font whose file is named differently, give the file's stem
 (`"consola"` for Consolas). On Linux and macOS it goes through fontconfig, so
 any installed family name works. `fallbacks` are tried in order when
-`family` is not found (the Fluent themes ask for `"Segoe UI Variable"`, then
-its file name `"SegUIVar"`, then `"Segoe UI"` for Windows 10). Empty means Segoe UI on Windows and egui's
+`family` is not found. Empty means Segoe UI on Windows and egui's
 built-in face elsewhere. `size` is the interface size; the text panes' size
 is a setting (*Options → Appearance*), not part of the theme.
 

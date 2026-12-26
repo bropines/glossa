@@ -145,6 +145,14 @@ EXTRA_FILES = {
 # reader of the source.
 COMPONENTS = (
     {
+        "name": "Inter Regular 4.1 (font)",
+        "crate": "glossa-ui-egui",
+        "licence": "SIL OFL 1.1, Copyright (c) 2016 The Inter Project Authors",
+        "source": "https://github.com/rsms/inter/releases/tag/v4.1",
+        "note": "The unmodified extras/ttf/Inter-Regular.ttf embedded in the desktop app.",
+        "files": ("scripts/licenses/Inter-OFL.txt",),
+    },
+    {
         "name": "Hack, Ubuntu Light, Noto Emoji and emoji-icon-font (fonts)",
         "crate": "epaint_default_fonts",
         "licence": "MIT and Bitstream Vera (Hack), Ubuntu Font Licence 1.0 (Ubuntu Light), "

@@ -405,6 +405,11 @@ impl Default for Fonts {
 }
 
 impl Fonts {
+    /// All built-in themes share the same 14 px body at standard scale.
+    fn bundled() -> Self {
+        Self { family: "Inter".into(), size: 10.5, ..Self::default() }
+    }
+
     /// The UI faces to try, in order: `family`, then `fallbacks`. Empty
     /// names are skipped, so an empty list means the toolkit default.
     pub fn candidates(&self) -> impl Iterator<Item = &str> {
@@ -1160,7 +1165,7 @@ pub mod builtin {
                 overlay_radius: 8.0,
                 ..Metrics::default()
             },
-            fonts: Fonts::default(),
+            fonts: Fonts::bundled(),
             backdrop: BackdropStyle::default(),
         }
     }
@@ -1290,7 +1295,7 @@ pub mod builtin {
     };
 
     /// WinUI 3 metrics shared by both Fluent themes: 4 px controls, 8 px
-    /// windows, 1 px strokes, Segoe UI Variable at the 14 px body size.
+    /// windows and 1 px strokes.
     fn fluent_common(t: &mut Theme) {
         t.accent_system = true;
         t.metrics = Metrics {
@@ -1306,17 +1311,7 @@ pub mod builtin {
             overlay_radius: 8.0,
             controls: ControlStyle::Fluent,
         };
-        t.fonts = Fonts {
-            family: "Segoe UI Variable".into(),
-            // The UI's font lookup goes by file name on Windows, and Segoe
-            // UI Variable's file is `SegUIVar.ttf`; before Windows 11 only
-            // Segoe UI exists.
-            fallbacks: vec!["SegUIVar".into(), "Segoe UI".into()],
-            // Body text is 14 px; the UI draws `size * 1.33` px.
-            size: 10.5,
-            text_family: String::new(),
-            text_size: 11.0,
-        };
+        t.fonts = Fonts::bundled();
     }
 
     /// WinUI 3 dark. The colours are the Fluent 2 neutral tokens
@@ -1503,7 +1498,7 @@ pub mod builtin {
     }
 
     /// AppKit's metrics shared by both macOS themes: 6 pt push buttons,
-    /// 10 pt windows, 8 pt menus, 24 pt controls, SF at the 13 pt body.
+    /// 10 pt windows, 8 pt menus and 24 pt controls.
     fn mac_common(t: &mut Theme) {
         t.accent_system = true;
         t.metrics = Metrics {
@@ -1519,16 +1514,7 @@ pub mod builtin {
             overlay_radius: 8.0,
             controls: ControlStyle::Mac,
         };
-        t.fonts = Fonts {
-            // macOS finds its own interface face (SF) without fontconfig;
-            // elsewhere the first of these that is installed.
-            family: "SF Pro".into(),
-            fallbacks: vec!["SF Pro Text".into(), "Helvetica Neue".into(), "Inter".into()],
-            // A 13 pt body; the UI draws `size * 1.33`.
-            size: 9.75,
-            text_family: String::new(),
-            text_size: 11.0,
-        };
+        t.fonts = Fonts::bundled();
     }
 
     /// The macOS accent when the system gives none: `controlAccentColor`'s
@@ -1837,6 +1823,7 @@ mod tests {
     fn builtins_round_trip_through_toml() {
         for theme in builtin::all() {
             let text = theme.to_toml();
+            assert_eq!(theme.fonts, Fonts::bundled(), "{}", theme.name);
             let back = Theme::load(&text, "x.toml", &no_resolver).unwrap();
             assert_eq!(back.window, theme.window, "{} window", theme.name);
             assert_eq!(back.accent, theme.accent, "{} accent", theme.name);
@@ -1856,7 +1843,6 @@ mod tests {
             assert_eq!(t.metrics.window_radius, 8.0);
             assert_eq!((t.metrics.control_height, t.metrics.overlay_radius), (32.0, 8.0));
             assert_eq!(t.metrics.controls, ControlStyle::Fluent);
-            assert_eq!(t.fonts.candidates().collect::<Vec<_>>(), ["Segoe UI Variable", "SegUIVar", "Segoe UI"]);
         }
         let dark = builtin::fluent_dark();
         assert_eq!(dark.window.back, Color::grey(0x20));

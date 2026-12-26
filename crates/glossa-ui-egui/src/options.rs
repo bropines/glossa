@@ -336,7 +336,10 @@ impl FontList {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(glossa_platform::fonts::families());
+            let mut families = glossa_platform::fonts::families();
+            families.retain(|name| !name.eq_ignore_ascii_case("Inter"));
+            families.insert(0, "Inter".into());
+            let _ = tx.send(families);
             ctx.request_repaint();
         });
         self.pending = Some(rx);

@@ -287,7 +287,7 @@ pub struct Fonts {
     languages_done: bool,
     /// The interface face in use, so a theme change only loads a new one
     /// when it differs.
-    base: Option<PathBuf>,
+    base: Option<String>,
 }
 
 /// Ask for the fonts `text` needs (for visible non-ASCII labels). Only
@@ -341,21 +341,56 @@ fn base_families<'a>(chosen: &'a str, theme: &'a glossa_core::Theme) -> Vec<&'a 
 }
 
 impl Fonts {
+    /// egui ignores add_font for a known name, so switching back to a
+    /// previously used face requires changing the proportional family order.
+    fn reuse(&mut self, ctx: &egui::Context, name: &str) -> bool {
+        let Some(current) = &self.base else { return false };
+        if current == name {
+            return true;
+        }
+        let Some(mut defs) = ctx.fonts(|f| {
+            let defs = f.definitions();
+            defs.font_data.contains_key(name).then(|| defs.clone())
+        }) else {
+            return false;
+        };
+        let family = defs.families.entry(FontFamily::Proportional).or_default();
+        family.retain(|f| f != name);
+        family.insert(0, name.to_owned());
+        ctx.set_fonts(defs);
+        ctx.request_repaint();
+        self.base = Some(name.to_owned());
+        true
+    }
+
     /// Install the interface face: the first of `families` the system has,
     /// else Segoe UI on Windows. A script whose font file is the same face
     /// (Segoe UI covers Arabic, Hebrew, Armenian and Georgian) then needs no
     /// further loading. Called again after a theme change; a face once loaded
     /// stays (egui cannot drop one), the new one just goes first.
     pub fn install_base(&mut self, ctx: &egui::Context, chosen: &str, theme: &glossa_core::Theme) {
-        let Some((path, index)) = base_font(&base_families(chosen, theme), chosen) else {
+        let families = base_families(chosen, theme);
+        let bundled = families.iter().position(|f| f.trim().eq_ignore_ascii_case("Inter"));
+        let candidates = &families[..bundled.unwrap_or(families.len())];
+        let system = if bundled == Some(0) { None } else { base_font(candidates, chosen, bundled.is_none()) };
+        if system.is_none() && bundled.is_some() {
+            const NAME: &str = "ui:Inter";
+            if !self.reuse(ctx, NAME) {
+                let data = FontData::from_static(include_bytes!("../assets/Inter-Regular.ttf"));
+                insert(ctx, NAME, data, FontPriority::Highest);
+                self.base = Some(NAME.into());
+            }
+            return;
+        }
+        let Some((path, index)) = system else {
             #[cfg(target_os = "macos")]
             self.ensure(ctx, "\u{2192}");
             return;
         };
-        if self.base.as_ref() == Some(&path) {
+        let name = format!("ui:{}:{index}", path.display());
+        if self.reuse(ctx, &name) {
             return;
         }
-        let name = format!("ui:{}", path.display());
         if self.add(ctx, &name, &path, index, FontPriority::Highest) {
             // Of the macOS faces only SF covers the arrows and symbols the
             // interface draws; with another, Apple Symbols backs it up.
@@ -363,7 +398,7 @@ impl Fonts {
             if !path.ends_with("SFNS.ttf") {
                 self.ensure(ctx, "\u{2192}");
             }
-            self.base = Some(path);
+            self.base = Some(name);
         }
     }
 
@@ -428,26 +463,9 @@ impl Fonts {
             Ok(bytes) => {
                 let mut data = FontData::from_owned(bytes);
                 data.index = index;
-                // epaint defaults to symmetric_rendering and preserve_linear_metrics,
-                // which widen stems and disable horizontal grid-fitting on
-                // TrueType-hinted fonts, making text look blurry at 100% scaling.
-                data.tweak.hinting_target = HintingTarget::Smooth(SmoothHinting {
-                    light: false,
-                    symmetric_rendering: false,
-                    preserve_linear_metrics: false,
-                });
-                ctx.add_font(FontInsert::new(
-                    name,
-                    data,
-                    vec![
-                        InsertFontFamily { family: FontFamily::Proportional, priority },
-                        InsertFontFamily { family: FontFamily::Monospace, priority: FontPriority::Lowest },
-                    ],
-                ));
+                insert(ctx, name, data, priority);
                 tracing::debug!("font {name}: {}", path.display());
                 self.files.insert(path.clone());
-                // The new face is used from the next frame on.
-                ctx.request_repaint();
                 true
             }
             Err(e) => {
@@ -456,6 +474,24 @@ impl Fonts {
             }
         }
     }
+}
+
+fn insert(ctx: &egui::Context, name: &str, mut data: FontData, priority: FontPriority) {
+    // Keep horizontal grid fitting for TrueType stems at 100% scaling.
+    data.tweak.hinting_target = HintingTarget::Smooth(SmoothHinting {
+        light: false,
+        symmetric_rendering: false,
+        preserve_linear_metrics: false,
+    });
+    ctx.add_font(FontInsert::new(
+        name,
+        data,
+        vec![
+            InsertFontFamily { family: FontFamily::Proportional, priority },
+            InsertFontFamily { family: FontFamily::Monospace, priority: FontPriority::Lowest },
+        ],
+    ));
+    ctx.request_repaint();
 }
 
 #[cfg(target_os = "macos")]
@@ -476,7 +512,7 @@ fn squash(family: &str) -> String {
 
 /// `chosen` is the family picked in the options (empty for the theme's).
 #[cfg(windows)]
-fn base_font(families: &[&str], _chosen: &str) -> Option<(PathBuf, u32)> {
+fn base_font(families: &[&str], _chosen: &str, fallback: bool) -> Option<(PathBuf, u32)> {
     let dir = fonts_dir();
     for family in families.iter().filter(|f| !f.trim().is_empty()) {
         let squashed = squash(family);
@@ -493,7 +529,7 @@ fn base_font(families: &[&str], _chosen: &str) -> Option<(PathBuf, u32)> {
         }
     }
     let p = dir.join("segoeui.ttf");
-    p.is_file().then_some((p, 0))
+    (fallback && p.is_file()).then_some((p, 0))
 }
 
 #[cfg(windows)]
@@ -519,7 +555,7 @@ fn fc_match(pattern: &str) -> Option<(PathBuf, u32, String)> {
 /// "Segoe UI Variable") is passed over; with none left, egui's own face is
 /// fine for the chrome.
 #[cfg(not(windows))]
-fn base_font(families: &[&str], _chosen: &str) -> Option<(PathBuf, u32)> {
+fn base_font(families: &[&str], _chosen: &str, _fallback: bool) -> Option<(PathBuf, u32)> {
     let found = families.iter().filter(|f| !f.trim().is_empty()).find_map(|family| {
         // fontconfig knows the system face only by its hidden name (".SF NS"),
         // so "SF Pro" would pass over it to the theme's next choice.
@@ -533,7 +569,7 @@ fn base_font(families: &[&str], _chosen: &str) -> Option<(PathBuf, u32)> {
     });
     #[cfg(target_os = "macos")]
     {
-        found.or_else(|| mac_base_font(_chosen))
+        found.or_else(|| mac_base_font(_chosen, _fallback))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -560,8 +596,11 @@ fn mac_system_face(family: &str) -> Option<(PathBuf, u32)> {
 /// The themes' families are Windows faces, and egui's own face lacks arrows
 /// and other symbols the interface uses ("→" in the popup's title).
 #[cfg(target_os = "macos")]
-fn mac_base_font(chosen: &str) -> Option<(PathBuf, u32)> {
+fn mac_base_font(chosen: &str, fallback: bool) -> Option<(PathBuf, u32)> {
     Some(chosen).filter(|f| !f.trim().is_empty()).and_then(glossa_platform::fonts::find_family).or_else(|| {
+        if !fallback {
+            return None;
+        }
         first_existing(&[
             "/System/Library/Fonts/SFNS.ttf",
             "/System/Library/Fonts/HelveticaNeue.ttc",
@@ -606,6 +645,33 @@ fn script_font(s: Script) -> Option<(PathBuf, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_face_can_be_reselected_after_a_manual_choice() {
+        let ctx = egui::Context::default();
+        let theme = glossa_core::theme::builtin::fluent_dark();
+        assert_eq!(base_families("Custom", &theme), ["Custom", "Inter"]);
+        let mut fonts = Fonts::default();
+        fonts.install_base(&ctx, "", &theme);
+        let frame = |expected: &str| {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                ui.fonts(|f| assert_eq!(f.definitions().families[&FontFamily::Proportional][0], expected));
+                ui.label("Проверка кириллицы и латиницы • Glossa");
+            });
+            out.textures_delta.clear();
+        };
+        frame("ui:Inter");
+        insert(
+            &ctx,
+            "custom",
+            FontData::from_static(include_bytes!("../assets/Inter-Regular.ttf")),
+            FontPriority::Highest,
+        );
+        fonts.base = Some("custom".into());
+        frame("custom");
+        fonts.install_base(&ctx, "", &theme);
+        frame("ui:Inter");
+    }
 
     #[test]
     fn scripts_are_recognised() {

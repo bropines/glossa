@@ -54,6 +54,8 @@ each under its own license:
     (MIT OR Apache-2.0): the window system and rendering. epaint_default_fonts
     embeds the Hack, Ubuntu and Noto Emoji fonts (MIT / Bitstream Vera, Ubuntu
     Font Licence 1.0, SIL OFL 1.1).
+  Inter Regular 4.1 (https://github.com/rsms/inter, SIL OFL 1.1).
+    Copyright (c) 2016 The Inter Project Authors.
   QuickJS (https://github.com/quickjs-ng/quickjs, MIT; Copyright Fabrice
     Bellard, Charlie Gordon, Ben Noordhuis and the QuickJS-ng contributors) through rquickjs
     (MIT): the JavaScript engine that runs JavaScript modules, classic

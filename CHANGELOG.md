@@ -30,6 +30,9 @@ the notes of its GitHub release.
 
 ### Changed
 
+- All seven built-in themes now use bundled Inter Regular at a 14 px
+  interface size at standard scale. An explicit font choice still wins,
+  and switching back to the default restores the font immediately.
 - On Windows, Glossa normally runs its windows in a separate process.
   Hiding them for the configured idle period releases that process and
   its graphics driver. The tray, hotkeys and control API stay available,
