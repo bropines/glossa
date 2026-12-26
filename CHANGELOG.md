@@ -30,6 +30,8 @@ the notes of its GitHub release.
 
 ### Changed
 
+- The font picker keeps its larger size while loading and filtering.
+  Choose System (sans-serif) to follow the platform font.
 - All seven built-in themes now use bundled Inter Regular at a 14 px
   interface size at standard scale. An explicit font choice still wins,
   and switching back to the default restores the font immediately.

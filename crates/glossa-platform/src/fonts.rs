@@ -66,6 +66,9 @@ pub fn find_family(family: &str) -> Option<(PathBuf, u32)> {
 pub fn registered_family(family: &str) -> Option<(PathBuf, u32)> {
     #[cfg(windows)]
     {
+        if family.trim().eq_ignore_ascii_case("sans-serif") {
+            return win::message_face().and_then(|face| win::registered(&face)).or_else(|| win::registered("Segoe UI"));
+        }
         win::registered(family.trim())
     }
     #[cfg(not(windows))]
@@ -97,6 +100,26 @@ mod win {
     use windows::Win32::System::Registry::{
         RegCloseKey, RegEnumValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
     };
+
+    pub fn message_face() -> Option<String> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SystemParametersInfoW, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        };
+        let size = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
+        let mut metrics = NONCLIENTMETRICSW { cbSize: size, ..Default::default() };
+        // SAFETY: the writable metrics buffer has the size declared in both arguments.
+        unsafe {
+            SystemParametersInfoW(
+                SPI_GETNONCLIENTMETRICS,
+                size,
+                Some((&raw mut metrics).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .ok()?;
+        }
+        let name = &metrics.lfMessageFont.lfFaceName;
+        String::from_utf16(&name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())]).ok()
+    }
 
     pub fn registered(family: &str) -> Option<(PathBuf, u32)> {
         let windir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));

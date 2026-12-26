@@ -557,6 +557,12 @@ fn fc_match(pattern: &str) -> Option<(PathBuf, u32, String)> {
 #[cfg(not(windows))]
 fn base_font(families: &[&str], _chosen: &str, _fallback: bool) -> Option<(PathBuf, u32)> {
     let found = families.iter().filter(|f| !f.trim().is_empty()).find_map(|family| {
+        if family.trim().eq_ignore_ascii_case("sans-serif") {
+            #[cfg(target_os = "macos")]
+            return mac_system_face("SF Pro");
+            #[cfg(not(target_os = "macos"))]
+            return fc_match("sans-serif").map(|(p, i, _)| (p, i));
+        }
         // fontconfig knows the system face only by its hidden name (".SF NS"),
         // so "SF Pro" would pass over it to the theme's next choice.
         #[cfg(target_os = "macos")]

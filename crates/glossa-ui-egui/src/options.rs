@@ -337,7 +337,7 @@ impl FontList {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let mut families = glossa_platform::fonts::families();
-            families.retain(|name| !name.eq_ignore_ascii_case("Inter"));
+            families.retain(|name| !name.eq_ignore_ascii_case("Inter") && !name.eq_ignore_ascii_case("sans-serif"));
             families.insert(0, "Inter".into());
             let _ = tx.send(families);
             ctx.request_repaint();
@@ -361,7 +361,14 @@ fn font_picker(app: &GlossaApp, ui: &mut egui::Ui, list: &mut FontList, value: &
     let id = ui.make_persistent_id("font-picker");
     let search_id = id.with("search");
     let default = app.t("options.basics.font_default");
-    let shown = if value.trim().is_empty() { default.clone() } else { value.clone() };
+    let system = app.t("options.basics.font_system");
+    let shown = if value.trim().is_empty() {
+        default.clone()
+    } else if value.trim().eq_ignore_ascii_case("sans-serif") {
+        system.clone()
+    } else {
+        value.clone()
+    };
     let button = dropdown::combo_button(ui, &shown, CONTROL_W, dropdown::is_open(ui.ctx(), id));
     let for_screenshot = std::mem::take(&mut list.open_now);
     if button.clicked() || for_screenshot {
@@ -375,7 +382,9 @@ fn font_picker(app: &GlossaApp, ui: &mut egui::Ui, list: &mut FontList, value: &
         list.load(ui.ctx());
     }
     list.poll();
-    dropdown::show(ui, id, button.rect, CONTROL_W, 460.0, |ui, settling| {
+    dropdown::show(ui, id, button.rect, 380.0, 520.0, |ui, settling| {
+        dropdown::reserve_list(ui);
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         let mut search: String = ui.ctx().data(|d| d.get_temp(search_id)).unwrap_or_default();
         let r = ui.add(
             egui::TextEdit::singleline(&mut search)
@@ -388,38 +397,42 @@ fn font_picker(app: &GlossaApp, ui: &mut egui::Ui, list: &mut FontList, value: &
         }
         let needle = search.trim().to_lowercase();
         let mut picked: Option<String> = None;
-        if needle.is_empty() && ui.selectable_label(value.trim().is_empty(), &default).clicked() {
-            picked = Some(String::new());
+        let room = ui.available_height().max(1.);
+        let names = list.names.as_deref().unwrap_or_default();
+        let matches: Vec<(&str, &str)> = [("", default.as_str()), ("sans-serif", system.as_str())]
+            .into_iter()
+            .chain(names.iter().map(|n| (n.as_str(), n.as_str())))
+            .filter(|(_, name)| needle.is_empty() || name.to_lowercase().contains(&needle))
+            .collect();
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !needle.is_empty() && list.names.is_some() {
+            picked = Some(matches.first().map_or(search.trim(), |m| m.0).to_owned());
         }
-        // The list fills the dropdown under the search box, which stays put.
-        let room = dropdown::list_room(ui);
-        match &list.names {
-            None => {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(14.0));
-                    ui.label(RichText::new(app.t("options.basics.fonts_loading")).color(app.look.weak_text()));
-                });
-            }
-            Some(names) => {
-                let matches: Vec<&String> =
-                    names.iter().filter(|n| needle.is_empty() || n.to_lowercase().contains(&needle)).collect();
-                if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !needle.is_empty() {
-                    picked = Some(matches.first().map(|n| (*n).clone()).unwrap_or_else(|| search.trim().to_owned()));
-                }
-                egui::ScrollArea::vertical().id_salt("font-list").max_height(room).show(ui, |ui| {
-                    for n in matches {
-                        let current = n.eq_ignore_ascii_case(value.trim());
-                        let resp = ui.selectable_label(current, n.as_str());
-                        if current && settling {
-                            resp.scroll_to_me(Some(egui::Align::Center));
+        let row_h = (ui.text_style_height(&egui::TextStyle::Button) + 2. * ui.spacing().button_padding.y)
+            .max(ui.spacing().interact_size.y);
+        let mut scroll = egui::ScrollArea::vertical().id_salt("font-list").max_height(room).auto_shrink([false, false]);
+        if r.changed() || settling {
+            let index = if needle.is_empty() {
+                matches.iter().position(|(key, _)| key.eq_ignore_ascii_case(value.trim())).unwrap_or_default()
+            } else {
+                0
+            };
+            let offset = index as f32 * (row_h + ui.spacing().item_spacing.y);
+            scroll = scroll.vertical_scroll_offset((offset - (room - row_h) * 0.5).max(0.));
+        }
+        let loading = list.names.is_none();
+        scroll.show_rows(ui, row_h, matches.len() + usize::from(loading), |ui, range| {
+            ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                for i in range {
+                    if let Some(&(key, label)) = matches.get(i) {
+                        if ui.selectable_label(key.eq_ignore_ascii_case(value.trim()), label).clicked() {
+                            picked = Some(key.to_owned());
                         }
-                        if resp.clicked() {
-                            picked = Some(n.clone());
-                        }
+                    } else if loading {
+                        ui.label(app.t("options.basics.fonts_loading"));
                     }
-                });
-            }
-        }
+                }
+            });
+        });
         ui.ctx().data_mut(|d| d.insert_temp(search_id, search));
         if let Some(p) = picked {
             *value = p;

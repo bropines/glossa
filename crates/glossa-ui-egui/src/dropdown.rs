@@ -771,6 +771,17 @@ pub fn list_room(ui: &Ui) -> f32 {
     (room.height - used).max(least)
 }
 
+/// Reserve the full panel even while a worker is still loading rows. Otherwise
+/// the first short frame shrinks the native window and caps the inner scroll
+/// area on subsequent frames. Only the rows below the search field scroll.
+pub fn reserve_list(ui: &mut Ui) {
+    if let Some(room) = ui.ctx().data(|d| d.get_temp::<Room>(room_id())) {
+        ui.ctx().data_mut(|d| d.insert_temp(fills_id(room.id), room.height));
+        // set_height resets the cursor, so reserve space before adding the search field.
+        ui.set_height((room.height - 2.0 * EDGE).max(1.0));
+    }
+}
+
 /// A button that looks like egui's combo box and opens a dropdown: the
 /// text on the left (cut short when it does not fit), a down arrow on the
 /// right.
@@ -892,6 +903,41 @@ mod tests {
     fn items(ui: &mut Ui, _: bool) {
         for s in ["Use the system proxy", "No proxy", "Manual"] {
             let _ = ui.selectable_label(s == "Manual", s);
+        }
+    }
+
+    #[test]
+    fn picker_height_survives_loading_and_filtering() {
+        let ctx = Context::default();
+        let mut height = 520.0;
+        for rows in [1, 200, 200, 2, 0, 200] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(380., height))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::no_frame().show(ui, |ui| {
+                    let (_, content, _) =
+                        body(ui, Id::unique("picker"), true, false, false, 380. - 2. * EDGE, 520., false, |ui, _| {
+                            reserve_list(ui);
+                            let search = ui.text_edit_singleline(&mut String::new());
+                            let room = ui.available_height();
+                            assert!(room > 400.);
+                            let scroll = egui::ScrollArea::vertical()
+                                .max_height(room)
+                                .auto_shrink([false, false])
+                                .show_rows(ui, 30., rows, |ui, range| {
+                                    for i in range {
+                                        ui.label(i.to_string());
+                                    }
+                                });
+                            assert!(scroll.inner_rect.top() >= search.rect.bottom());
+                        });
+                    height = (content.y + 2. * EDGE).min(520.);
+                });
+            });
+            out.textures_delta.clear();
+            assert_eq!(height, 520., "{rows} rows");
         }
     }
 

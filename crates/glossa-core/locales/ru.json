@@ -344,6 +344,7 @@
     "locale.issue.unreadable": "не читается: %s",
     "locale.issue.classic_file": "%s (файл классического QTranslate)",
     "options.basics.font_default": "По умолчанию (шрифт темы)",
+    "options.basics.font_system": "Системный (sans-serif)",
     "options.basics.smart_direction": "Умное направление: первый язык переводится на второй, остальные — на первый",
     "options.internet": "Интернет",
     "options.internet.connection": "Соединение",

@@ -391,7 +391,7 @@ One table per endpoint. Each becomes a translator of its own; its settings
 | `theme_light` | theme name | `"Fluent Light"` on Windows, `"macOS Light"` on macOS, `"Glossa Light"` elsewhere | *Options → Appearance* | The theme while the system is light, with `follow_system_theme`. |
 | `theme_dark` | theme name | `"Fluent Dark"` on Windows, `"macOS Dark"` on macOS, `"Glossa Dark"` elsewhere | *Options → Appearance* | The theme while the system is dark, with `follow_system_theme`. |
 | `custom_frame` | bool | `true` | Options → Appearance, *Enable window style* | Draw Glossa's own window frame in theme colours instead of the system's. |
-| `font_family` | string | `""` | Options → Basics | Empty follows the theme. Built-in themes use bundled Inter Regular. Choose a system family to override it. |
+| `font_family` | string | `""` | Options → Basics | Empty follows the theme (Inter Regular in built-in themes). Choose an installed family or `sans-serif` for the Windows message font, SF on macOS or the fontconfig sans-serif family on Linux. |
 | `ui_scale` | number | `1.0` | Options → Appearance | Interface scale, 0.5–3.0 (the slider offers 0.75–2.0). |
 | `text_size` | number | `11.0` | Options → Basics | Size of the text in the panes, in points, 6–48 (the slider offers 7–28). |
 | `text_scale` | number | `1.0` | Options → Appearance or Ctrl+wheel or Ctrl+plus/minus over the text | A zoom on the text areas alone, 0.5–4.0. |

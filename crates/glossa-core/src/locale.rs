@@ -940,6 +940,7 @@ pub static STRINGS: &[(&str, &str, Option<&str>)] = &[
     ("locale.issue.unreadable", "cannot be read: %s", None),
     ("locale.issue.classic_file", "%s (classic QTranslate file)", None),
     ("options.basics.font_default", "Default (theme font)", None),
+    ("options.basics.font_system", "System (sans-serif)", None),
     (
         "options.basics.smart_direction",
         "Smart direction: the first language goes to the second, everything else to the first",
