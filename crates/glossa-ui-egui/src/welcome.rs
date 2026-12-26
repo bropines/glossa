@@ -40,13 +40,14 @@ enum Page {
     Hello,
     Hotkeys,
     Usage,
+    Screen,
     Storage,
     Permissions,
     Done,
 }
 
 fn pages() -> Vec<Page> {
-    let mut v = vec![Page::Hello, Page::Hotkeys, Page::Usage, Page::Storage];
+    let mut v = vec![Page::Hello, Page::Hotkeys, Page::Usage, Page::Screen, Page::Storage];
     if !glossa_platform::permissions::Permission::all().is_empty() {
         v.push(Page::Permissions);
     }
@@ -73,6 +74,14 @@ pub fn open(app: &mut GlossaApp) {
         app.welcome = Some(WelcomeState::default());
     }
     app.ctx.request_repaint();
+}
+
+/// Show the screen translation step directly for screenshot checks.
+pub fn open_screen_page(app: &mut GlossaApp) {
+    open(app);
+    if let Some(st) = &mut app.welcome {
+        st.page = pages().iter().position(|p| *p == Page::Screen).unwrap_or_default();
+    }
 }
 
 /// The guide's colours, from the theme.
@@ -203,11 +212,12 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
                 bottom: 8,
             }))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(("welcome", st.page)).auto_shrink([false, false]).show(ui, |ui| {
                     match page {
                         Page::Hello => hello(app, ui, &pal),
                         Page::Hotkeys => hotkeys(app, ui, &pal),
                         Page::Usage => usage(app, ui, &pal),
+                        Page::Screen => screen(app, ui, &pal),
                         Page::Storage => storage(app, ui, &pal, &mut st),
                         Page::Permissions => permissions(app, ui, &pal),
                         Page::Done => done(app, ui, &pal, &st),
@@ -544,15 +554,7 @@ fn theme_swatch(
 
 fn hotkeys(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette) {
     page_header(ui, pal, Icon::Keyboard, &app.t("welcome.hotkeys.title"), Some(&app.t("welcome.hotkeys.intro")));
-    let cfg = app.engine.config();
-    let look = app.look.clone();
-    if !cfg.hotkeys.enabled || app.hotkeys.is_none() {
-        card(ui, pal, |ui| {
-            ui.label(RichText::new(app.t("welcome.hotkeys.unavailable")).color(look.error()));
-        });
-        ui.add_space(10.0);
-    }
-    let mut change = None;
+    hotkey_status(app, ui, pal);
     card(ui, pal, |ui| {
         for (i, (action, icon)) in KEY_ACTIONS.into_iter().enumerate() {
             if i > 0 {
@@ -561,43 +563,46 @@ fn hotkeys(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette) {
                 ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, pal.card_border));
                 ui.add_space(6.0);
             }
-            let id = crate::widgets::hotkey_capture_id(ui, &format!("welcome-{}", action.id()));
-            let capturing = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
-            ui.horizontal(|ui| {
-                ui.set_min_height(30.0);
-                let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-                icons::paint(ui.painter(), r, icon, pal.accent);
-                ui.add_space(4.0);
-                ui.label(RichText::new(app.t(&format!("action.{}", action.id()))).color(pal.text));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if capturing {
-                        let resp = ui.add(
-                            egui::Button::new(
-                                RichText::new(app.t("options.hotkeys.press_keys")).italics().color(pal.accent),
-                            )
-                            .stroke(Stroke::new(1.5, pal.accent))
-                            .fill(pal.accent_soft)
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(vec2(150.0, 28.0)),
-                        );
-                        if resp.clicked() {
-                            ui.data_mut(|d| d.insert_temp(id, false));
-                        }
-                    } else {
-                        let current = cfg.hotkeys.bindings.get(&action);
-                        if keycaps(ui, &look, pal, current, &app.t("welcome.hotkeys.none"), false).clicked() {
-                            ui.data_mut(|d| d.insert_temp(id, true));
-                        }
-                    }
-                });
-            });
-            if let Some(c) = crate::widgets::hotkey_capture(ui, id) {
-                change = Some((action, c));
-            }
+            shortcut_row(app, ui, pal, action, icon);
         }
     });
-    if let Some((action, hk)) = change {
-        let _ = app.engine.update_config(|c| match hk {
+    ui.add_space(10.0);
+    ui.label(RichText::new(app.t("welcome.hotkeys.more")).size(12.0).color(pal.weak));
+}
+
+fn hotkeys_available(app: &GlossaApp) -> bool {
+    app.cfg.hotkeys.enabled && app.hotkeys.as_ref().is_some_and(|h| !app.session.is_wayland() || h.uses_portal())
+}
+
+fn hotkey_status(app: &GlossaApp, ui: &mut egui::Ui, pal: &Palette) {
+    if !hotkeys_available(app) {
+        card(ui, pal, |ui| {
+            ui.label(RichText::new(app.t("welcome.hotkeys.unavailable")).color(app.look.error()));
+        });
+        ui.add_space(10.0);
+    }
+}
+
+/// Use the same recorder and on-screen keyboard as Options. Reserve their
+/// width so long action names can wrap without moving the buttons out of view.
+fn shortcut_row(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette, action: Action, icon: Icon) {
+    let title = app.t(&format!("action.{}", action.id()));
+    let current = app.cfg.hotkeys.bindings.get(&action);
+    let change = ui
+        .horizontal(|ui| {
+            ui.set_min_height(30.0);
+            let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+            icons::paint(ui.painter(), r, icon, pal.accent);
+            let width = (ui.available_width() - 230.0).max(100.0);
+            ui.add_sized(
+                [width, 28.0],
+                egui::Label::new(RichText::new(&title).color(pal.text)).wrap().halign(egui::Align::Min),
+            );
+            crate::widgets::hotkey_field(app, ui, &format!("welcome-{}", action.id()), &title, current, false)
+        })
+        .inner;
+    if let Some(hk) = change {
+        let result = app.engine.update_config(|c| match hk {
             Some(hk) => {
                 c.hotkeys.bindings.insert(action, hk);
             }
@@ -605,14 +610,51 @@ fn hotkeys(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette) {
                 c.hotkeys.bindings.remove(&action);
             }
         });
+        if let Err(e) = result {
+            app.report(&e);
+        }
     }
+    if let Some((_, _, e)) = app.hotkey_errors.iter().find(|(a, _, _)| *a == Some(action)) {
+        ui.label(RichText::new(crate::hotkey_error_text(&app.locale, None, None, e)).color(app.look.error()));
+    }
+}
+
+fn screen(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette) {
+    page_header(ui, pal, Icon::Camera, &app.t("welcome.screen.title"), Some(&app.t("welcome.screen.intro")));
+    hotkey_status(app, ui, pal);
+    card(ui, pal, |ui| {
+        card_title(ui, pal, &app.t("welcome.screen.still"));
+        ui.label(RichText::new(app.t("welcome.screen.overlay")).color(pal.text));
+        ui.add_space(8.0);
+        shortcut_row(app, ui, pal, Action::TranslateRegionInPlace, Icon::Crop);
+        shortcut_row(app, ui, pal, Action::TranslateScreenInPlace, Icon::Overlay);
+    });
     ui.add_space(10.0);
-    ui.label(RichText::new(app.t("welcome.hotkeys.more")).size(12.0).color(pal.weak));
+    card(ui, pal, |ui| {
+        card_title(ui, pal, &app.t("welcome.screen.games"));
+        let interval = app.cfg.ocr.watch_interval_ms.to_string();
+        ui.label(RichText::new(app.locale.fmt("welcome.screen.watch", &interval)).color(pal.text));
+        if !app.cfg.ocr.translate_after {
+            ui.label(RichText::new(app.t("welcome.screen.watch_off")).color(pal.weak));
+        }
+        ui.add_space(8.0);
+        shortcut_row(app, ui, pal, Action::WatchRegion, Icon::Refresh);
+    });
+    ui.add_space(10.0);
+    ui.label(RichText::new(app.t("welcome.screen.privacy")).size(12.0).color(pal.weak));
+}
+
+fn active_key(app: &GlossaApp, action: Action) -> Option<&Hotkey> {
+    if hotkeys_available(app) && !app.hotkey_errors.iter().any(|(a, _, _)| *a == Some(action)) {
+        app.cfg.hotkeys.bindings.get(&action)
+    } else {
+        None
+    }
 }
 
 /// A hotkey's text for the tips, if it has one.
 fn key(app: &GlossaApp, action: Action) -> Option<String> {
-    app.engine.config().hotkeys.bindings.get(&action).map(crate::widgets::hotkey_label)
+    active_key(app, action).map(crate::widgets::hotkey_label)
 }
 
 fn usage(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette) {
@@ -875,16 +917,19 @@ fn done(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette, st: &WelcomeState
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(app.t("welcome.done.try")).size(13.5).strong().color(pal.text));
             ui.add_space(4.0);
+            let Some(popup) = active_key(app, Action::ShowPopup) else {
+                ui.label(RichText::new(app.t("welcome.done.paste")).color(pal.text));
+                return;
+            };
             ui.label(RichText::new(app.t("welcome.done.select")).size(13.0).color(pal.weak));
             ui.add_space(12.0);
-            let popup = app.engine.config().hotkeys.bindings.get(&Action::ShowPopup).cloned();
             let none = app.t("welcome.hotkeys.none");
             // Centre the caps: measure them once, then lay out at that width.
             let id = ui.make_persistent_id("done-caps");
             let width: f32 = ui.data(|d| d.get_temp(id).unwrap_or(0.0));
             ui.horizontal(|ui| {
                 ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
-                let r = keycaps(ui, &look, pal, popup.as_ref(), &none, true);
+                let r = keycaps(ui, &look, pal, Some(popup), &none, true);
                 if (r.rect.width() - width).abs() > 0.5 {
                     ui.data_mut(|d| d.insert_temp(id, r.rect.width()));
                     ui.ctx().request_repaint();
