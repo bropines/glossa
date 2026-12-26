@@ -32,6 +32,8 @@ enum Frame {
 
 #[derive(Serialize, Deserialize)]
 pub struct Start {
+    #[serde(default)]
+    first_profile: bool,
     // The host can describe the initial surface without sending credentials
     // or making graphics wait for client-side module discovery.
     appearance: Box<glossa_core::config::Appearance>,
@@ -55,7 +57,13 @@ impl Start {
     }
 
     pub fn launch(&self) -> Launch {
-        Launch { home: self.home.clone(), hidden: !self.visible, popup_text: self.popup.clone(), ..Default::default() }
+        Launch {
+            first_profile: self.first_profile,
+            home: self.home.clone(),
+            hidden: !self.visible,
+            popup_text: self.popup.clone(),
+            ..Default::default()
+        }
     }
 }
 
@@ -323,6 +331,7 @@ pub fn run(shell: &mut Shell, pump: &IdlePump, launch: &Launch, mut visible: boo
     let (events, rx) = mpsc::channel();
     let cfg = engine.config();
     let start = Start {
+        first_profile: launch.first_profile,
         appearance: Box::new(cfg.appearance),
         main: cfg.windows.get("main").copied(),
         home: launch.home.clone(),

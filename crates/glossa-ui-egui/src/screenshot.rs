@@ -72,6 +72,9 @@ pub fn targets() -> Vec<String> {
     .to_vec();
     all.extend(crate::options::page_names().into_iter().map(|p| format!("options:{p}")));
     all.extend(SPECIAL_OPTIONS.map(|v| format!("options:{v}")));
+    if cfg!(windows) {
+        all.push("welcome:graphics".into());
+    }
     // `panel:MODULE/PANEL` also works, for a loaded module's panel; it is
     // not listed, since which panels exist depends on the data folder.
     all
@@ -235,7 +238,8 @@ fn open(app: &mut GlossaApp, what: &str) -> bool {
         }
         "about" => app.about_open = true,
         "welcome" => crate::welcome::open(app),
-        "welcome:screen" => crate::welcome::open_screen_page(app),
+        "welcome:screen" => crate::welcome::open_preview(app, false),
+        "welcome:graphics" if app.session.os == glossa_platform::Os::Windows => crate::welcome::open_preview(app, true),
         "keyboard" => app.keyboard_open = true,
         "popup" => crate::popup::open(app, "The quick brown fox jumps over the lazy dog.".into(), Some((400, 300))),
         "inplace" => crate::inplace::sample(app),
@@ -262,7 +266,7 @@ fn viewport(what: &str) -> Option<ViewportId> {
         "module-editor" | "module-editor:test" => viewport(crate::module_editor::VIEWPORT),
         "keyboard" => viewport(KEYBOARD),
         "about" => viewport(ABOUT),
-        "welcome" | "welcome:screen" => viewport(WELCOME),
+        "welcome" | "welcome:screen" | "welcome:graphics" => viewport(WELCOME),
         "inplace" => crate::inplace::viewport_id(),
         "reader" => viewport(crate::reader::VIEWPORT),
         "ocr-result" => viewport(crate::ocr_result::VIEWPORT),

@@ -122,6 +122,7 @@ pub struct GlossaApp {
     pub ocr_result: Option<crate::ocr_result::ResultWindow>,
     pub options: Option<crate::options::OptionsState>,
     pub welcome: Option<crate::welcome::WelcomeState>,
+    pub graphics_test: crate::graphics_test::State,
     pub dictionary: Option<crate::dictionary::DictState>,
     pub history: Option<crate::history::HistoryState>,
     /// The module editor, while open.
@@ -230,6 +231,7 @@ impl GlossaApp {
             look,
             fonts,
             ctx,
+            graphics_test: crate::graphics_test::State::new(launch.first_profile && welcome.is_some()),
             launch,
             hotkeys: shell.hotkeys,
             hotkey_errors: shell.hotkey_errors,
@@ -1190,6 +1192,7 @@ impl GlossaApp {
 impl eframe::App for GlossaApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let _frame = crate::watchdog::frame("logic");
+        crate::graphics_test::poll(self, ctx);
         self.follow_system_mode(ctx);
         if !self.started {
             self.started = true;

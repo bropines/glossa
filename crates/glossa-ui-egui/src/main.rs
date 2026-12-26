@@ -20,6 +20,7 @@ mod dropdown;
 mod errors;
 mod fonts;
 mod frametrace;
+mod graphics_test;
 mod history;
 mod icons;
 mod inplace;
@@ -64,6 +65,7 @@ use glossa_engine::Engine;
 /// Command-line switches for the GUI binary.
 #[derive(Default, Debug, Clone)]
 pub struct Launch {
+    first_profile: bool,
     /// Start in the tray even if the settings say otherwise.
     pub hidden: bool,
     pub scheduled_login: bool,
@@ -431,6 +433,9 @@ fn run_client(paths: Paths, start: resident::Start, launch: Launch) -> eframe::R
 }
 
 fn main() -> eframe::Result<()> {
+    if std::env::args_os().nth(1).is_some_and(|s| s == "--internal-graphics-test") {
+        return graphics_test::probe();
+    }
     let worker = resident::bootstrap();
     let mut launch = worker.as_ref().map_or_else(parse_args, resident::Start::launch);
     if launch.screenshot.is_some() {
@@ -538,6 +543,11 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    launch.first_profile = cfg!(windows)
+        && launch.screenshot.is_none()
+        && launch.popup_text.is_none()
+        && std::env::var_os("GLOSSA_RENDERER").is_none()
+        && !paths.config_file().exists();
     let engine = match desktop_engine(paths.clone()) {
         Ok(e) => e,
         Err(e) => {
@@ -653,6 +663,7 @@ fn main() -> eframe::Result<()> {
             match resident::run(shell, &pump, &launch, start_visible) {
                 Ok(()) if shell.quit => break,
                 Ok(()) => {
+                    launch.first_profile = false;
                     launch.popup_text = None;
                     start_visible = false;
                     continue;
@@ -670,6 +681,7 @@ fn main() -> eframe::Result<()> {
         // later hotkey that wakes the renderer.
         let initial_popup = launch.popup_text.take();
         let mut this_launch = launch.clone();
+        launch.first_profile = false;
         this_launch.popup_text = initial_popup;
         this_launch.hidden = !start_visible;
         let app_slot = slot.clone();

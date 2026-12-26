@@ -9,6 +9,11 @@ the notes of its GitHub release.
 
 ### Added
 
+- On a new Windows profile, Glossa compares DirectX 11, DirectX 12 and
+  OpenGL in hidden windows during onboarding. Review startup time and
+  private memory in the guide. Retest manually in Options → Appearance.
+  Existing profiles keep their choice.
+
 - On Windows, Options → Appearance now offers DirectX 11 with automatic
   feature level selection and DX10 and DX9 compatibility modes for older
   graphics cards. The existing GPU option is labelled DirectX 12.

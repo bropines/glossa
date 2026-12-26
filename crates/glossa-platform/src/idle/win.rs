@@ -1,6 +1,17 @@
 //! A single wait for input and memory pressure, with no background timer.
 
 use std::mem::size_of_val;
+
+pub(super) fn private_bytes() -> Option<usize> {
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+    let size = size_of_val(&counters) as u32;
+    // SAFETY: the extended structure starts with PROCESS_MEMORY_COUNTERS.
+    unsafe {
+        GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut counters).cast(), size).ok()?;
+    }
+    Some(counters.PrivateUsage)
+}
 use windows::core::Owned;
 use windows::Win32::Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0};
 use windows::Win32::System::Memory::{

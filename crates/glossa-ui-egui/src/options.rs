@@ -2446,6 +2446,10 @@ fn appearance(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OptionsState) {
             app.t("options.appearance.renderer_hint")
         };
         hint(ui, &look, &hint_text);
+        if windows {
+            crate::graphics_test::panel(app, ui, &mut d.appearance.renderer);
+            crate::graphics_test::retest(app, ui, crate::style::needs_transparent_root(d));
+        }
         row(ui, &app.t("options.appearance.unload_after"), |ui| {
             ui.add(egui::DragValue::new(&mut d.appearance.unload_graphics_after_secs).range(0..=3600));
         });

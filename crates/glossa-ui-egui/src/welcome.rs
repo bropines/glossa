@@ -41,13 +41,17 @@ enum Page {
     Hotkeys,
     Usage,
     Screen,
+    Graphics,
     Storage,
     Permissions,
     Done,
 }
 
-fn pages() -> Vec<Page> {
+fn pages(os: glossa_platform::Os) -> Vec<Page> {
     let mut v = vec![Page::Hello, Page::Hotkeys, Page::Usage, Page::Screen, Page::Storage];
+    if os == glossa_platform::Os::Windows {
+        v.push(Page::Graphics);
+    }
     if !glossa_platform::permissions::Permission::all().is_empty() {
         v.push(Page::Permissions);
     }
@@ -76,11 +80,12 @@ pub fn open(app: &mut GlossaApp) {
     app.ctx.request_repaint();
 }
 
-/// Show the screen translation step directly for screenshot checks.
-pub fn open_screen_page(app: &mut GlossaApp) {
+/// Open a specific step for screenshot checks.
+pub fn open_preview(app: &mut GlossaApp, graphics: bool) {
     open(app);
     if let Some(st) = &mut app.welcome {
-        st.page = pages().iter().position(|p| *p == Page::Screen).unwrap_or_default();
+        let target = if graphics { Page::Graphics } else { Page::Screen };
+        st.page = pages(app.session.os).iter().position(|p| *p == target).unwrap_or_default();
     }
 }
 
@@ -154,7 +159,7 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
             &crate::chrome::Caption { minimize: false, maximize: false, ..crate::chrome::Caption::new(&title) },
         );
         crate::toast::draw(app, ui.ctx());
-        let all = pages();
+        let all = pages(app.session.os);
         st.page = st.page.min(all.len() - 1);
         let page = all[st.page];
         let last = st.page + 1 == all.len();
@@ -218,6 +223,7 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
                         Page::Hotkeys => hotkeys(app, ui, &pal),
                         Page::Usage => usage(app, ui, &pal),
                         Page::Screen => screen(app, ui, &pal),
+                        Page::Graphics => graphics(app, ui, &pal),
                         Page::Storage => storage(app, ui, &pal, &mut st),
                         Page::Permissions => permissions(app, ui, &pal),
                         Page::Done => done(app, ui, &pal, &st),
@@ -618,6 +624,19 @@ fn shortcut_row(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette, action: A
     }
     if let Some((_, _, e)) = app.hotkey_errors.iter().find(|(a, _, _)| *a == Some(action)) {
         ui.label(RichText::new(crate::hotkey_error_text(&app.locale, None, None, e)).color(app.look.error()));
+    }
+}
+
+fn graphics(app: &mut GlossaApp, ui: &mut egui::Ui, pal: &Palette) {
+    page_header(ui, pal, Icon::Palette, &app.t("graphics.title"), None);
+    let size = egui::TextStyle::Body.resolve(ui.style()).size.max(15.);
+    ui.label(RichText::new(app.t("graphics.intro")).size(size));
+    ui.add_space(12.);
+    let cfg = app.engine.config();
+    let mut selected = cfg.appearance.renderer;
+    card(ui, pal, |ui| crate::graphics_test::panel(app, ui, &mut selected));
+    if selected != cfg.appearance.renderer && app.engine.update_config(|c| c.appearance.renderer = selected).is_err() {
+        app.graphics_test.failed = true;
     }
 }
 

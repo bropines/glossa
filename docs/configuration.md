@@ -405,6 +405,21 @@ One table per endpoint. Each becomes a translator of its own; its settings
 | `backdrop_opacity` | integer | `100` | Options → Appearance | 0–100 percent: how much of the theme's fills, and of the tint an Acrylic or blur backdrop is drawn with, cover the material. Lower lets more of what is behind show through (like the Windhawk *Translucent Windows* mod). Mica and macOS vibrancy tint themselves: there only Glossa's own fills thin out. |
 | `popup` | table | | | See [`[appearance.popup]`](#appearancepopup). |
 
+On a new Windows profile, the welcome guide compares DirectX 11, DirectX 12
+and OpenGL in the background. Each sample starts a separate process with
+a hidden 600 × 180 window. The table shows median time from graphics setup
+to the first UI pass and private process memory before frame readback.
+These are synthetic measurements. They exclude translation, the tray and
+the time to start the process. A mode needs three successful runs with a
+non-blank frame. Among modes within 10% of the fastest, Glossa chooses
+the one with the lowest median memory use for the next UI start.
+
+Existing profiles and launches with `GLOSSA_RENDERER` skip automatic
+selection. **Compare renderers** in Options → Appearance
+refreshes the cached results (`graphics-v1.json` in the cache directory)
+without changing the choice. Click a renderer name to choose it, apply
+the change in Options and restart Glossa. Retest after a driver change.
+
 ### `[appearance.reader]`
 
 In *Options → Appearance → Reading window (Aa)*, set defaults for the

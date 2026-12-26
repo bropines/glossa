@@ -15,6 +15,14 @@ use std::sync::Arc;
 #[cfg(windows)]
 mod win;
 
+/// Private committed memory of this process, for the isolated graphics test.
+pub fn private_bytes() -> Option<usize> {
+    #[cfg(windows)]
+    return win::private_bytes();
+    #[cfg(not(windows))]
+    None
+}
+
 /// Wakes an [`IdlePump`] from any thread.
 #[derive(Clone)]
 pub struct Waker {
