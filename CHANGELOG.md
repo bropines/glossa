@@ -7,6 +7,13 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, a second launch could leave a duplicate tray process when
+  the first copy received the request but disconnected before its reply
+  was read. The launcher now waits for acknowledgement and never starts
+  a second desktop while another copy holds the lock.
+
 ### Changed
 
 - On Windows, Glossa normally runs its windows in a separate process.

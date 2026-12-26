@@ -456,16 +456,22 @@ fn main() -> eframe::Result<()> {
                     Some(text) => Message { action: Action::ShowPopup, text: Some(text.clone()) },
                     None => Message::show(),
                 };
-                match instance::send(&paths, &message, Duration::from_secs(3)) {
+                match instance::handoff(&paths, &message, Duration::from_secs(3)) {
                     Ok(()) => {
                         tracing::info!("another Glossa is running; handed over to it");
                         return Ok(());
                     }
-                    Err(e) if hand_over_to_running_instance(&paths) => {
+                    Err(instance::HandoffError::Unavailable(e)) if hand_over_to_running_instance(&paths, &message) => {
                         tracing::info!("another Glossa is running; handed over through the control API ({e})");
                         return Ok(());
                     }
-                    Err(e) => tracing::warn!("another Glossa holds the lock but did not answer ({e}); starting anyway"),
+                    Err(e) => {
+                        // The request may have arrived even if its reply was
+                        // lost. Never create an unlocked second desktop or
+                        // turn a popup into a main-window request.
+                        tracing::warn!("another Glossa holds the lock but did not answer: {e:?}");
+                        std::process::exit(1);
+                    }
                 }
             }
         }
@@ -1173,7 +1179,11 @@ fn refresh_autostart(cfg: &glossa_core::Config) {
 
 /// Ask an already running Glossa to show its main window. True if one
 /// answered.
-fn hand_over_to_running_instance(paths: &Paths) -> bool {
+fn hand_over_to_running_instance(paths: &Paths, message: &glossa_platform::instance::Message) -> bool {
+    // The API interprets an empty body as a request to read the selection.
+    if message.text.as_deref() == Some("") {
+        return false;
+    }
     // Only the Glossa that owns this data folder, and only once it has
     // proved to be that one: the port in the settings may be anybody's, and
     // whoever listens there must not be handed the token.
@@ -1182,7 +1192,7 @@ fn hand_over_to_running_instance(paths: &Paths) -> bool {
     else {
         return false;
     };
-    let url = format!("http://{}/v1/action/{}", running.addr, Action::ShowMainWindow.id());
+    let url = format!("http://{}/v1/action/{}", running.addr, message.action.id());
     let settings = glossa_core::config::Network {
         timeout_secs: 1,
         max_retries: 0,
@@ -1191,6 +1201,7 @@ fn hand_over_to_running_instance(paths: &Paths) -> bool {
     };
     let Ok(http) = glossa_net::HttpClient::new(&settings) else { return false };
     let req = glossa_net::HttpRequest::post(url)
+        .body(message.text.as_deref().unwrap_or_default().as_bytes())
         .header("Authorization", format!("Bearer {}", running.token))
         .timeout(Duration::from_millis(600));
     matches!(glossa_net::Http::send(&http, req), Ok(r) if r.status == 202)

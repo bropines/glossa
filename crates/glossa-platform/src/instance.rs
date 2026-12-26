@@ -191,6 +191,19 @@ pub fn is_running(paths: &Paths) -> bool {
 /// `timeout` while the primary is still starting; an error means no copy
 /// answered.
 pub fn send(paths: &Paths, message: &Message, timeout: Duration) -> std::io::Result<()> {
+    handoff(paths, message, timeout).map_err(|e| match e {
+        HandoffError::Unavailable(e) | HandoffError::Unconfirmed(e) => e,
+    })
+}
+
+/// Only a failed connection can safely be retried on another transport.
+#[derive(Debug)]
+pub enum HandoffError {
+    Unavailable(std::io::Error),
+    Unconfirmed(std::io::Error),
+}
+
+pub fn handoff(paths: &Paths, message: &Message, timeout: Duration) -> Result<(), HandoffError> {
     let names = Names::for_paths(paths);
     let frame = message.encode();
     let deadline = Instant::now() + timeout;
@@ -202,25 +215,32 @@ pub fn send(paths: &Paths, message: &Message, timeout: Duration) -> std::io::Res
             let mut conn = loop {
                 match imp::connect(&names) {
                     Ok(c) => break c,
-                    Err(e) if Instant::now() >= deadline => return Err(e),
+                    Err(e) if Instant::now() >= deadline => return Err(HandoffError::Unavailable(e)),
                     Err(_) => std::thread::sleep(Duration::from_millis(50)),
                 }
             };
-            conn.write_all(&frame)?;
-            conn.flush()?;
+            conn.write_all(&frame).map_err(HandoffError::Unconfirmed)?;
+            conn.flush().map_err(HandoffError::Unconfirmed)?;
             let mut ack = [0u8; 2];
-            conn.read_exact(&mut ack)?;
+            conn.read_exact(&mut ack).map_err(HandoffError::Unconfirmed)?;
             if &ack == b"OK" {
                 Ok(())
             } else {
-                Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unexpected answer"))
+                Err(HandoffError::Unconfirmed(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "unexpected answer",
+                )))
             }
         })();
         let _ = tx.send(result);
     });
     let wait = deadline.saturating_duration_since(Instant::now()) + Duration::from_secs(1);
-    rx.recv_timeout(wait)
-        .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the running copy did not answer")))
+    rx.recv_timeout(wait).unwrap_or_else(|_| {
+        Err(HandoffError::Unconfirmed(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "the running copy did not answer",
+        )))
+    })
 }
 
 /// Handle one connection on the primary's side: read the frame, deliver it,
@@ -297,7 +317,7 @@ mod imp {
     use windows::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
     };
-    use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
+    use windows::Win32::Storage::FileSystem::{FlushFileBuffers, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
         PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
@@ -359,6 +379,9 @@ mod imp {
             // `release` (or right here for a secondary).
             let mutex = match unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) } {
                 Ok(h) => h,
+                // An ordinary launch can synchronise with the sign-in task's
+                // elevated mutex even when CreateMutexW asks for too much.
+                Err(_) if is_locked(names) => return None,
                 Err(e) => {
                     tracing::warn!("single-instance mutex: {e}; running without the lock");
                     return Some((Lock { mutex: HANDLE::default(), pipe: String::new() }, None));
@@ -429,8 +452,14 @@ mod imp {
             let mut file = unsafe { File::from_raw_handle(h.0) };
             if connected && !stop.load(Ordering::SeqCst) {
                 handle_connection(&mut file, deliver);
-                // SAFETY: still the pipe handle owned by `file`.
-                let _ = unsafe { DisconnectNamedPipe(h) };
+                // File::flush is a no-op on an unbuffered File. Disconnect
+                // discards an unread OK, so wait for the other end to read
+                // it (or close). This runs only on the listener thread.
+                // SAFETY: both calls borrow the live handle owned by file.
+                unsafe {
+                    let _ = FlushFileBuffers(h);
+                    let _ = DisconnectNamedPipe(h);
+                }
             }
             drop(file);
         }
@@ -738,6 +767,14 @@ mod tests {
         assert!(is_running(&paths));
         send(&paths, &Message::show(), Duration::from_secs(5)).unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Message::show());
+
+        // A fast disconnect must not eat an acknowledgement. Each new
+        // instance of the pipe must also deliver exactly one request.
+        for i in 0..32 {
+            let request = Message { action: Action::ShowPopup, text: Some(i.to_string()) };
+            send(&paths, &request, Duration::from_secs(3)).unwrap();
+            assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), request);
+        }
 
         let (other, other_dir) = temp_paths("handover-other");
         let Instance::Primary(other_guard) = acquire(&other) else { panic!("another home is its own instance") };
