@@ -7,6 +7,8 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-27
+
 ### Added
 
 - On a new Windows profile, Glossa compares DirectX 11, DirectX 12 and
@@ -18,15 +20,12 @@ the notes of its GitHub release.
   feature level selection and DX10 and DX9 compatibility modes for older
   graphics cards. The existing GPU option is labelled DirectX 12.
 
-### Fixed
-
-- Windows popups ignore delayed move and resize requests after the primary
-  mouse button has been released.
-
-- On Windows, a second launch could leave a duplicate tray process when
-  the first copy received the request but disconnected before its reply
-  was read. The launcher now waits for acknowledgement and never starts
-  a second desktop while another copy holds the lock.
+- **Screen translation and games.** The welcome guide lets you assign keys for translating a region, the whole screen or changing subtitles. You can select text on a translated picture and change the target language.
+- **Diagnostics.** In Options → Advanced, start a local recording, reproduce the issue and stop. A separate support file records event types, timings and display geometry without the text you selected or translated. No automatic uploads.
+- **Display changes.** Popups recover from disconnected monitors, respect work areas and fit oversized saved dimensions. Windows checks the actual popup after the first frame without taking focus.
+- **Appearance.** Refreshed the built-in Glossa themes, settings cards and contrast. Fixed transparent panels on Wayland and black backgrounds behind floating controls.
+- **Idle memory.** The tray and desktop share a single event queue. Windows lowers background priorities while waiting in the tray and releases cached resources under memory pressure.
+- Mouse mode now supports falling back to the configured copy shortcut (`[mouse_mode] fallback_to_copy`, off by default, toggleable in Options → Advanced → Mouse mode) when UI Automation reports no selection, helping Electron and browser apps such as Discord and Firefox while still skipping terminals and excluded windows.
 
 ### Changed
 
@@ -40,18 +39,15 @@ the notes of its GitHub release.
   its graphics driver. The tray, hotkeys and control API stay available,
   even if a window crashes.
 
-## [0.2.3] - 2026-12-26
-
-### Added
-
-- **Screen translation and games.** The welcome guide lets you assign keys for translating a region, the whole screen or changing subtitles. You can select text on a translated picture and change the target language.
-- **Diagnostics.** In Options → Advanced, start a local recording, reproduce the issue and stop. A separate support file records event types, timings and display geometry without the text you selected or translated. No automatic uploads.
-- **Display changes.** Popups recover from disconnected monitors, respect work areas and fit oversized saved dimensions. Windows checks the actual popup after the first frame without taking focus.
-- **Appearance.** Refreshed the built-in Glossa themes, settings cards and contrast. Fixed transparent panels on Wayland and black backgrounds behind floating controls.
-- **Idle memory.** The tray and desktop share a single event queue. Windows lowers background priorities while waiting in the tray and releases cached resources under memory pressure.
-- Mouse mode now supports falling back to the configured copy shortcut (`[mouse_mode] fallback_to_copy`, off by default, toggleable in Options → Advanced → Mouse mode) when UI Automation reports no selection, helping Electron and browser apps such as Discord and Firefox while still skipping terminals and excluded windows.
-
 ### Fixed
+
+- Windows popups ignore delayed move and resize requests after the primary
+  mouse button has been released.
+
+- On Windows, a second launch could leave a duplicate tray process when
+  the first copy received the request but disconnected before its reply
+  was read. The launcher now waits for acknowledgement and never starts
+  a second desktop while another copy holds the lock.
 
 - A popup passed on the command line is no longer translated again on every graphics wake.
 - On native Wayland, opening the main window after starting hidden (`startup_action = "minimize_to_tray"`) now requests a UI pass (`RequestPaintWhileHidden`) while no child viewport is shown, so `ShowMain` and second launches open the `glossa-main` window instead of staying stuck in `update_logic_only`.
