@@ -373,6 +373,58 @@ fn login_route(task: bool, opted_in: bool, ordinary_token: bool) -> LoginRoute {
     }
 }
 
+fn native_options(cfg: &glossa_core::Config, visible: bool, can_unload: bool) -> eframe::NativeOptions {
+    // Fonts for other scripts are loaded lazily by fonts::Fonts.
+    let mut options = eframe::NativeOptions {
+        viewport: main_viewport(cfg).with_visible(visible),
+        run_and_return: can_unload,
+        persist_window: false,
+        system_font_fallback: false,
+        ..Default::default()
+    };
+    choose_renderer(&mut options, cfg.appearance.renderer, style::needs_transparent_root(cfg));
+    options
+}
+
+fn desktop_engine(paths: Paths) -> glossa_core::Result<Engine> {
+    let engine = Engine::start(paths)?;
+    engine.attach_secret_store(glossa_platform::secrets::system_store());
+    engine.set_system_dark(glossa_platform::appearance::system_prefers_dark());
+    Ok(engine)
+}
+
+/// Initialise the local model alongside the graphics driver. This is the
+/// Windows window process only. Neither task needs a live event loop.
+fn run_client(paths: Paths, start: resident::Start, launch: Launch) -> eframe::Result<()> {
+    let began = std::time::Instant::now();
+    let model = std::thread::spawn(move || {
+        let result = desktop_engine(paths);
+        tracing::debug!(ms = began.elapsed().as_millis() as u64, "window model prepared");
+        result
+    });
+    let options = start.options();
+    let slot = Rc::new(RefCell::new(None));
+    let app_slot = slot.clone();
+    eframe::run_native(
+        "Glossa",
+        options,
+        Box::new(move |cc| {
+            tracing::debug!(ms = began.elapsed().as_millis() as u64, "window renderer prepared");
+            let engine = model.join().map_err(|panic| std::io::Error::other(panic_text(panic.as_ref())))??;
+            let pump = glossa_platform::idle::IdlePump::for_current_thread();
+            let wake = Arc::new(Wake { ctx: parking_lot::Mutex::new(None), idle: pump.waker() });
+            let mut shell = build_shell(engine, wake, true);
+            resident::connect(&mut shell, start);
+            *app_slot.borrow_mut() = Some(shell);
+            Ok(Box::new(app::GlossaApp::new(cc, app_slot, launch)))
+        }),
+    )?;
+    if let Some(shell) = slot.borrow().as_ref() {
+        resident::finish(shell);
+    }
+    Ok(())
+}
+
 fn main() -> eframe::Result<()> {
     let worker = resident::bootstrap();
     let mut launch = worker.as_ref().map_or_else(parse_args, resident::Start::launch);
@@ -440,12 +492,16 @@ fn main() -> eframe::Result<()> {
         tracing::error!("panic on thread '{thread}': {info}{bt}");
     }));
     crash_test();
+    if let Some(start) = worker {
+        // The host falls back to local windows if the driver cannot start.
+        return run_client(paths, start, launch);
+    }
 
     // One copy per user, session and data folder: a second launch hands its
     // request to the running one over a local pipe or socket (the control
     // API only as a fallback) and leaves.
     let mut instance = None;
-    if launch.screenshot.is_none() && worker.is_none() {
+    if launch.screenshot.is_none() {
         use glossa_platform::instance::{self, Instance, Message};
         match instance::acquire(&paths) {
             Instance::Primary(guard) => instance = Some(guard),
@@ -477,7 +533,7 @@ fn main() -> eframe::Result<()> {
         }
     }
 
-    let engine = match Engine::start(paths.clone()) {
+    let engine = match desktop_engine(paths.clone()) {
         Ok(e) => e,
         Err(e) => {
             tracing::error!("cannot start: {e}");
@@ -489,15 +545,10 @@ fn main() -> eframe::Result<()> {
             std::process::exit(1);
         }
     };
-    // Before anything is translated: keys the settings keep in the system
-    // keychain are fetched now.
-    engine.attach_secret_store(glossa_platform::secrets::system_store());
-    // The theme in effect may follow the system's light or dark mode.
-    engine.set_system_dark(glossa_platform::appearance::system_prefers_dark());
     // The daily look for a newer version, when the user switched it on. It
     // lives as long as the process, like the engine, and a run that only
     // renders a screenshot must not touch the network.
-    if launch.screenshot.is_none() && worker.is_none() {
+    if launch.screenshot.is_none() {
         engine.start_update_schedule();
     }
 
@@ -530,10 +581,7 @@ fn main() -> eframe::Result<()> {
 
     let pump = glossa_platform::idle::IdlePump::for_current_thread();
     let wake = Arc::new(Wake { ctx: parking_lot::Mutex::new(None), idle: pump.waker() });
-    let mut shell = build_shell(engine.clone(), wake.clone(), worker.is_some());
-    if let Some(start) = worker {
-        resident::connect(&mut shell, start);
-    }
+    let shell = build_shell(engine.clone(), wake.clone(), false);
     let slot: Rc<RefCell<Option<Shell>>> = Rc::new(RefCell::new(Some(shell)));
     // Linux and the BSDs: the same actions on the session bus. Like the
     // instance lock it lives as long as the process, GUI loaded or not;
@@ -572,7 +620,7 @@ fn main() -> eframe::Result<()> {
     loop {
         // Start in the tray with nothing loaded, and come back here whenever
         // the GUI unloads itself.
-        if can_unload && !resident::is_ui() && !(first && (start_visible || launch.popup_text.is_some())) {
+        if can_unload && !(first && (start_visible || launch.popup_text.is_some())) {
             engine.trim_idle_caches();
             glossa_platform::idle::trim_working_set();
             tracing::debug!("graphics unloaded; waiting in the tray");
@@ -612,19 +660,7 @@ fn main() -> eframe::Result<()> {
         }
 
         let cfg = engine.config();
-        let viewport = main_viewport(&cfg).with_visible(start_visible);
-        // Fonts for other scripts and emoji are Glossa's own business
-        // (`fonts::Fonts` loads them when such text first shows, used from
-        // the next frame). eframe's system-font lookup is not built in; its
-        // stand-in only logs "No font has …" for that first frame.
-        let mut options = eframe::NativeOptions {
-            viewport,
-            run_and_return: can_unload,
-            persist_window: false,
-            system_font_fallback: false,
-            ..Default::default()
-        };
-        choose_renderer(&mut options, cfg.appearance.renderer, style::needs_transparent_root(&cfg));
+        let options = native_options(&cfg, start_visible, can_unload);
         // The command-line text belongs to this invocation, not to every
         // later hotkey that wakes the renderer.
         let initial_popup = launch.popup_text.take();
@@ -664,12 +700,6 @@ fn main() -> eframe::Result<()> {
             window_failed = true;
             break;
         }
-        if resident::is_ui() {
-            if let Some(shell) = slot.borrow().as_ref() {
-                resident::finish(shell);
-            }
-            return Ok(());
-        }
         let quit = slot.borrow().as_ref().is_none_or(|s| s.quit);
         if quit || !can_unload {
             break;
@@ -677,9 +707,6 @@ fn main() -> eframe::Result<()> {
         launch_once_only(&mut start_visible);
     }
 
-    if resident::is_ui() {
-        std::process::exit(1);
-    }
     let mut restart = false;
     let mut elevate = false;
     if let Some(shell) = slot.borrow_mut().take() {

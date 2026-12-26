@@ -32,6 +32,10 @@ enum Frame {
 
 #[derive(Serialize, Deserialize)]
 pub struct Start {
+    // The host can describe the initial surface without sending credentials
+    // or making graphics wait for client-side module discovery.
+    appearance: Box<glossa_core::config::Appearance>,
+    main: Option<glossa_core::config::WindowGeometry>,
     home: Option<std::path::PathBuf>,
     visible: bool,
     popup: Option<String>,
@@ -42,6 +46,14 @@ pub struct Start {
 }
 
 impl Start {
+    pub fn options(&self) -> eframe::NativeOptions {
+        let mut cfg = glossa_core::Config { appearance: (*self.appearance).clone(), ..Default::default() };
+        if let Some(main) = self.main {
+            cfg.windows.insert("main".into(), main);
+        }
+        crate::native_options(&cfg, self.visible, true)
+    }
+
     pub fn launch(&self) -> Launch {
         Launch { home: self.home.clone(), hidden: !self.visible, popup_text: self.popup.clone(), ..Default::default() }
     }
@@ -309,7 +321,10 @@ pub fn run(shell: &mut Shell, pump: &IdlePump, launch: &Launch, mut visible: boo
     let engine = shell.engine.clone();
     let wake = shell.wake.clone();
     let (events, rx) = mpsc::channel();
+    let cfg = engine.config();
     let start = Start {
+        appearance: Box::new(cfg.appearance),
+        main: cfg.windows.get("main").copied(),
         home: launch.home.clone(),
         visible,
         popup: launch.popup_text.clone(),

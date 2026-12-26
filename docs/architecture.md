@@ -134,6 +134,9 @@ On Windows the tray host normally launches a disposable copy of the same
 executable for the windows. The host owns the instance lock, API, tray,
 hotkeys, update schedule and provider jobs. The window client has its own
 engine state for UI queries, settings, history and module management.
+The host sends the initial appearance and main window bounds over the
+pipe. The client can then start the renderer while a worker prepares the
+local model and reads the keychain. The first frame needs both results.
 Translation, detection, dictionary, OCR and speech jobs use the host via
 two inherited pipes. Each frame has a type byte, a little-endian u32 length
 and up to 256 MiB of payload. Images and audio stay binary. A reader and
