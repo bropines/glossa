@@ -122,10 +122,59 @@ impl CaptureOptions {
     }
 }
 
+/// Capture a gesture's original focus before waiting for the selection.
+/// A mouse gesture must not send a copy shortcut into a different window.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MouseTarget {
+    window: crate::window::WindowInfo,
+    mark: Option<crate::window::FocusMark>,
+}
+
+impl MouseTarget {
+    pub fn current() -> Option<Self> {
+        let window = crate::window::foreground_window()?;
+        if window.pid == 0 || window.process_name.is_empty() {
+            return None;
+        }
+        Some(Self { window, mark: crate::window::focus_mark() })
+    }
+
+    pub fn allows_copy(&self, cfg: &glossa_core::Config) -> bool {
+        let w = &self.window;
+        cfg.mouse_mode.fallback_to_copy
+            && cfg.advanced.copy_action != CopyAction::AccessibilityOnly
+            && !cfg.advanced.is_terminal(&w.process_name, &[&w.class_name, &w.focus_class])
+            && cfg.exceptions.allows_window(&w.process_name, &w.class_name, &w.focus_class)
+    }
+}
+
+/// Read once with the accessibility API, falling back only for a recognised
+/// gesture in the same foreground window. Hotkey copy settings are separate.
+pub fn mouse_selection(cfg: &glossa_core::Config, target: Option<&MouseTarget>) -> Result<Option<String>> {
+    if let Some(w) = crate::window::foreground_window() {
+        if !cfg.exceptions.allows_window(&w.process_name, &w.class_name, &w.focus_class) {
+            return Ok(None);
+        }
+    }
+    let mut opts = CaptureOptions::from_config(&cfg.advanced);
+    opts.terminal_copy_action = CopyAction::AccessibilityOnly;
+    let target = target.filter(|t| t.allows_copy(cfg) && MouseTarget::current().as_ref() == Some(t));
+    if target.is_none() {
+        opts.copy_action = CopyAction::AccessibilityOnly;
+    }
+    capture_guarded(&opts, target)
+}
+
 /// The selected text in the foreground program, or `None` when nothing is
 /// selected (or it could not be read). Blocks for up to about
 /// `opts.wait_ms`; call it off the UI thread.
 pub fn capture_selection(opts: &CaptureOptions) -> Result<Option<String>> {
+    capture_guarded(opts, None)
+}
+
+fn capture_guarded(opts: &CaptureOptions, target: Option<&MouseTarget>) -> Result<Option<String>> {
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = target;
     #[cfg(windows)]
     {
         let focused = crate::uia::focused().unwrap_or_default();
@@ -143,7 +192,7 @@ pub fn capture_selection(opts: &CaptureOptions) -> Result<Option<String>> {
                 "a terminal: no copy keystroke (Ctrl+C would interrupt it)");
             return Ok(None);
         }
-        copy_via_clipboard(&CaptureOptions { copy_action: action, ..opts.clone() })
+        copy_via_clipboard(&CaptureOptions { copy_action: action, ..opts.clone() }, target)
     }
     #[cfg(target_os = "macos")]
     {
@@ -153,7 +202,7 @@ pub fn capture_selection(opts: &CaptureOptions) -> Result<Option<String>> {
             // Web content's AXSelectedText runs paragraphs and list items
             // together; Cmd+C keeps the line breaks. The AX text stays the
             // fallback when copying gives nothing.
-            Some(sel) if sel.web && copy_allowed => match copy_via_clipboard(opts) {
+            Some(sel) if sel.web && copy_allowed && target.is_none() => match copy_via_clipboard(opts, target) {
                 Ok(Some(text)) => {
                     tracing::debug!("selection via Cmd+C (web content)");
                     Ok(Some(text))
@@ -167,7 +216,7 @@ pub fn capture_selection(opts: &CaptureOptions) -> Result<Option<String>> {
                 tracing::debug!("selection via AXSelectedText");
                 Ok(Some(sel.text))
             }
-            None if copy_allowed => copy_via_clipboard(opts),
+            None if copy_allowed => copy_via_clipboard(opts, target),
             None => Ok(None),
         }
     }
@@ -271,9 +320,15 @@ fn wayland_copy(cb: &mut crate::clipboard::Clipboard, opts: &CaptureOptions) -> 
 
 /// The synthetic-copy strategy shared by Windows and macOS.
 #[cfg(any(windows, target_os = "macos"))]
-fn copy_via_clipboard(opts: &CaptureOptions) -> Result<Option<String>> {
+fn copy_via_clipboard(opts: &CaptureOptions, target: Option<&MouseTarget>) -> Result<Option<String>> {
     let mut cb = Clipboard::new()?;
     let snapshot = cb.snapshot();
+    if let Some(expected) = target {
+        if MouseTarget::current().as_ref() != Some(expected) {
+            return Ok(None);
+        }
+        tracing::debug!("mouse mode: using copy fallback in the original window");
+    }
     input::release_modifiers()?;
 
     // Arm a change detector. Windows has the clipboard sequence number; on
@@ -458,6 +513,22 @@ mod tests {
         // Asked: what was copied, or nothing.
         assert_eq!(last_resort(true, || Some("copied".into())).unwrap().as_deref(), Some("copied"));
         assert_eq!(last_resort(true, || None).unwrap(), None);
+    }
+
+    #[test]
+    fn mouse_copy_is_opt_in_and_respects_terminals() {
+        let mut cfg = glossa_core::Config::from_toml("[mouse_mode]\nenabled = true").unwrap();
+        let mut target = MouseTarget {
+            window: crate::window::WindowInfo { process_name: "example.exe".into(), pid: 5, ..Default::default() },
+            mark: None,
+        };
+        cfg.advanced.copy_action = CopyAction::CtrlInsert;
+        assert!(!target.allows_copy(&cfg));
+        cfg.mouse_mode.fallback_to_copy = true;
+        assert!(target.allows_copy(&cfg));
+        cfg.advanced.terminal_copy_action = CopyAction::CtrlInsert;
+        target.window.class_name = "ConsoleWindowClass".into();
+        assert!(!target.allows_copy(&cfg));
     }
 
     #[test]

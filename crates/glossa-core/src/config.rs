@@ -705,10 +705,6 @@ fn full_percent() -> u8 {
     100
 }
 
-fn yes() -> bool {
-    true
-}
-
 /// A material the window system draws behind a window: what WinUI calls a
 /// system backdrop, and macOS a visual-effect (vibrancy) view.
 ///
@@ -1344,7 +1340,7 @@ pub struct MouseMode {
     /// When UI Automation (or Accessibility) returns no selected text — common
     /// in Electron apps like Discord and some browsers — fall back to the
     /// configured copy keystroke (never in terminals or excluded windows).
-    #[serde(default = "yes")]
+    #[serde(default)]
     pub fallback_to_copy: bool,
     /// The old switch for the tray click (`false`: the click opens the main
     /// window instead of toggling mouse mode). Read from old files and moved
@@ -1359,7 +1355,7 @@ impl Default for MouseMode {
             enabled: false,
             behaviour: MouseBehaviour::ShowIcon,
             ctrl_only: false,
-            fallback_to_copy: true,
+            fallback_to_copy: false,
             tray_click_toggles: None,
         }
     }

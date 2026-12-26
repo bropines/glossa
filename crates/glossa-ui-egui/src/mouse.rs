@@ -2,8 +2,8 @@
 //!
 //! The watcher (`glossa_platform::mouse`) reports gestures that may have
 //! selected something; [`selection_task`] then reads the selection through UI
-//! Automation only — never a synthetic Ctrl+C, which on every drag would
-//! clobber the clipboard and send keystrokes to whatever is under the mouse.
+//! Automation by default. Synthetic copying is opt-in and bound to the
+//! original foreground window.
 //! What happens next follows `mouse_mode.behaviour`: a small button by the
 //! pointer (the classic default), the popup at once, or the popup read aloud.
 //!
@@ -20,8 +20,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use egui::{vec2, Sense};
-use glossa_core::config::{CopyAction, MouseBehaviour};
-use glossa_core::{Action, Config, LangId};
+use glossa_core::config::MouseBehaviour;
+use glossa_core::{Config, LangId};
 use glossa_platform::mouse::{Gesture, MouseWatcher};
 
 use crate::actions::Task;
@@ -183,25 +183,10 @@ pub fn selection_task(cfg: &Config, gesture: Gesture, seen: Instant) -> Option<T
             if m.ctrl_only && !ctrl {
                 return None;
             }
+            let target = m.fallback_to_copy.then(glossa_platform::selection::MouseTarget::current).flatten();
             std::thread::sleep(Duration::from_millis(60));
-            let mut quiet = cfg.clone();
-            quiet.advanced.copy_action = CopyAction::AccessibilityOnly;
-            let picked = match crate::actions::read_selection(&quiet, Action::ShowPopup)? {
-                Task::Selection { text: Some(t), .. } => Some(t),
-                _ if m.fallback_to_copy && cfg.advanced.copy_action != CopyAction::AccessibilityOnly => {
-                    tracing::debug!("mouse mode: UIA returned no selection, falling back to copy action");
-                    // Apps such as Discord (Electron) and Firefox often expose
-                    // no UIA TextPattern selection. Fall back to the user's
-                    // copy action (terminals and exceptions are still skipped
-                    // inside `read_selection` / `capture_selection`).
-                    match crate::actions::read_selection(cfg, Action::ShowPopup)? {
-                        Task::Selection { text: Some(t), .. } => Some(t),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            };
-            (picked?, Some(at))
+            let text = glossa_platform::selection::mouse_selection(cfg, target.as_ref()).ok()??;
+            (text, Some(at))
         }
         Gesture::Text { text, at } => {
             let fg = glossa_platform::window::foreground_window();
