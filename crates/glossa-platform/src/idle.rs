@@ -12,6 +12,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+#[cfg(windows)]
+mod win;
+
 /// Wakes an [`IdlePump`] from any thread.
 #[derive(Clone)]
 pub struct Waker {
@@ -70,31 +73,26 @@ impl IdlePump {
     /// before waiting and after every message, so events delivered through
     /// window procedures (hotkeys, the tray) are seen at once. Returns false
     /// if the loop was asked to quit (`WM_QUIT`).
-    pub fn run_until(&self, mut done: impl FnMut() -> bool) -> bool {
+    pub fn run_until(&self, done: impl FnMut() -> bool) -> bool {
+        self.run_until_with_pressure(done, || {})
+    }
+
+    /// Also give the shell an opportunity to release idle resources on a
+    /// system low-memory signal. No polling timer is needed.
+    pub fn run_until_with_pressure(&self, mut done: impl FnMut() -> bool, pressure: impl FnMut()) -> bool {
         #[cfg(windows)]
         {
-            use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, TranslateMessage, MSG};
-            loop {
-                self.flag.store(false, Ordering::SeqCst);
-                if done() {
-                    return true;
-                }
-                let mut msg = MSG::default();
-                // SAFETY: `msg` is a valid out-pointer; a null window handle
-                // means "any message for this thread".
-                let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-                if got.0 == 0 || got.0 == -1 {
-                    return false;
-                }
-                // SAFETY: `msg` was filled in by GetMessageW.
-                unsafe {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
+            win::run_until(
+                || {
+                    self.flag.store(false, Ordering::SeqCst);
+                    done()
+                },
+                pressure,
+            )
         }
         #[cfg(not(windows))]
         {
+            let _ = pressure;
             while !done() {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }

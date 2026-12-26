@@ -63,6 +63,16 @@ type CacheKey = (String, String);
 type CacheEntry = (serde_json::Value, Option<Instant>);
 
 impl ModuleCache {
+    /// Do not wait behind an active module or forget live entries and backoff
+    /// deadlines just because the user closed a window.
+    pub fn trim_expired(&self) {
+        if let Some(mut map) = self.entries.try_lock() {
+            let now = Instant::now();
+            map.retain(|_, (_, expiry)| expiry.is_none_or(|until| until > now));
+            map.shrink_to_fit();
+        }
+    }
+
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
@@ -442,6 +452,23 @@ mod tests {
             .into_result()
             .unwrap();
         assert_eq!(v["body_base64"], "AQI=");
+    }
+
+    #[test]
+    fn idle_trim_keeps_live_entries_and_skips_a_busy_cache() {
+        let cache = ModuleCache::default();
+        cache.set("a", "permanent", serde_json::json!(1), None);
+        cache.set("a", "live", serde_json::json!(2), Some(Duration::from_secs(60)));
+        cache.set("a", "expired", serde_json::json!(3), Some(Duration::ZERO));
+        {
+            let entries = cache.entries.lock();
+            cache.trim_expired();
+            assert_eq!(entries.len(), 3);
+        }
+        cache.trim_expired();
+        assert_eq!(cache.entries.lock().len(), 2);
+        assert_eq!(cache.get("a", "live"), Some(serde_json::json!(2)));
+        assert_eq!(cache.get("a", "permanent"), Some(serde_json::json!(1)));
     }
 
     #[test]

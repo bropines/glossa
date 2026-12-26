@@ -322,6 +322,7 @@ struct Inner {
     locale_stamp: RwLock<Option<catalog::LocaleStamp>>,
     modules: RwLock<ModuleStatus>,
     module_cache: Arc<ModuleCache>,
+    idle_cleanup: Mutex<()>,
     subscribers: Mutex<Vec<Sender<Event>>>,
     waker: RwLock<Option<Waker>>,
     slots: Mutex<HashMap<Slot, (u64, CancelToken)>>,
@@ -578,6 +579,7 @@ impl Engine {
             locale_stamp: RwLock::new(None),
             modules: RwLock::new(ModuleStatus::default()),
             module_cache,
+            idle_cleanup: Mutex::new(()),
             subscribers: Mutex::new(Vec::new()),
             waker: RwLock::new(None),
             slots: Mutex::new(HashMap::new()),
@@ -2201,6 +2203,29 @@ impl Engine {
 
     // -- lifetime ------------------------------------------------------------------
 
+    /// Release disposable display state without touching history, live
+    /// module entries or service rate limits.
+    pub fn trim_idle_caches(&self) {
+        if let Some(mut cache) = self.inner.python_cache.try_lock() {
+            *cache = HashMap::new();
+        }
+        self.inner.module_cache.trim_expired();
+    }
+
+    /// A system low-memory notification can arrive while a control API job
+    /// is still running. Providers synchronise suspension with their calls,
+    /// so do this off the hotkey thread and never queue a second sweep.
+    pub fn release_idle_resources(&self) {
+        let engine = self.clone();
+        if let Err(e) = std::thread::Builder::new().name("glossa-pressure".into()).spawn(move || {
+            let Some(_guard) = engine.inner.idle_cleanup.try_lock() else { return };
+            engine.trim_idle_caches();
+            engine.registry().suspend_all();
+        }) {
+            tracing::debug!("could not start idle resource cleanup: {e}");
+        }
+    }
+
     /// Save everything that must survive a restart. Safe to call more than
     /// once.
     pub fn shutdown(&self) {
@@ -2568,6 +2593,19 @@ mod tests {
         let mut cfg = Config::default();
         cfg.modules.allow_legacy_scripts = true;
         (Engine::with_config(paths, cfg).unwrap(), dir)
+    }
+
+    #[test]
+    fn idle_trim_releases_spare_capacity_and_keeps_pending_actions() {
+        let (engine, dir) = engine("idle-trim");
+        let events = engine.subscribe();
+        engine.inner.python_cache.lock().reserve(64);
+        engine.request_action(Action::Quit, None);
+        assert!(engine.inner.python_cache.lock().capacity() >= 64);
+        engine.trim_idle_caches();
+        assert_eq!(engine.inner.python_cache.lock().capacity(), 0);
+        assert!(matches!(events.try_recv(), Ok(Event::Action { action: Action::Quit, .. })));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[derive(Default)]
