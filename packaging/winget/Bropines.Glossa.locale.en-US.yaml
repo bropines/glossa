@@ -6,6 +6,7 @@ PackageLocale: en-US
 Publisher: Bropines
 PublisherUrl: https://github.com/bropines
 PublisherSupportUrl: https://github.com/@REPO@/issues
+PrivacyUrl: https://github.com/@REPO@/blob/main/docs/privacy.md
 PackageName: Glossa
 PackageUrl: https://github.com/@REPO@
 License: MIT OR Apache-2.0
