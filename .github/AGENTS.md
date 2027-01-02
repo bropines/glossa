@@ -10,7 +10,7 @@ running it by hand (*Actions → release → Run workflow*).
 - Actions are pinned to a commit, with the release it is in a comment
   (`uses: actions/checkout@<sha> # v4.4.0`). A tag can be moved to other
   code; a commit cannot. Dependabot proposes the updates
-  (`dependabot.yml`, weekly, one pull request for all actions). To pin a
+  (`dependabot.yml`, monthly, one pull request for all actions). To pin a
   new one: `gh api repos/OWNER/REPO/git/ref/tags/TAG` (follow an annotated
   tag to its commit with `git/tags/<sha>`).
 - The compiler is one named version, `RUST_TOOLCHAIN` at the top of
@@ -21,7 +21,7 @@ running it by hand (*Actions → release → Run workflow*).
   that exact toolchain, on machines (the WSL disk, see the root AGENTS.md)
   that have a stable one already. The module workflows pin their own
   `rust-version`.
-- `dependabot.yml` also proposes crate updates weekly (minor and patch
+- `dependabot.yml` also proposes crate updates monthly (minor and patch
   ones in one pull request). The egui crates are left out: they move with
   the vendored `third_party/eframe`, by hand.
 
