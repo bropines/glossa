@@ -313,6 +313,10 @@ If the layout is missing, mirrored or inconsistent with the screenshot,
 Glossa falls back to one window. A scaled screenshot can lose detail.
 Preview sharpening does not change the pixels sent for recognition.
 
+If the KDE portal reports a cancelled screenshot without showing a dialog,
+check that your Pictures directory exists and is writable. On a fresh
+Debian 13 Plasma session, creating the missing `~/Pictures` fixed this.
+
 - **macOS, nothing is captured or the picture is only the desktop
   background**: Screen Recording is not granted, or Glossa was not
   restarted after granting it ([above](#macos-permissions)).

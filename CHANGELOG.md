@@ -7,12 +7,19 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+## [0.2.4] - 2027-01-02
+
 ### Fixed
 
 - On KDE Wayland, the OCR selector matches each monitor to its part of
   the portal screenshot, even with different scales and a right-hand
   primary monitor. The preview reduces blur on the 100% monitor when
   the portal enlarges it to 125%. Recognition uses the original crop.
+- Generated WinGet manifests now link to the privacy policy.
+
+### Changed
+
+- Updated dependencies, including zbus 6.12.0.
 
 ## [0.2.3] - 2026-12-27
 
