@@ -14,6 +14,28 @@ use crate::screen;
 use crate::window::Monitor;
 use crate::{platform_err, Result};
 
+/// A frozen output for the selector. Bounds are in the original portal PNG,
+/// including gaps. Only the preview may be resampled.
+pub struct SelectorTile {
+    pub connector: String,
+    pub bounds: Rect,
+    pub preview: RgbaImage,
+}
+
+#[cfg(all(target_os = "linux", not(feature = "wayland-capture")))]
+mod kde;
+
+/// Prepare the selector on the capture worker, never on the event loop.
+pub fn selector_tiles(image: &RgbaImage) -> Vec<SelectorTile> {
+    #[cfg(all(target_os = "linux", not(feature = "wayland-capture")))]
+    if matches!(crate::Session::detect().display, crate::DisplayServer::Wayland { compositor: crate::Compositor::Kde })
+    {
+        return kde::tiles(image).unwrap_or_default();
+    }
+    let _ = image;
+    Vec::new()
+}
+
 /// One monitor and what was on it.
 #[derive(Debug, Clone)]
 pub struct MonitorShot {

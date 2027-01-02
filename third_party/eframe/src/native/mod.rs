@@ -1,6 +1,6 @@
 mod app_icon;
 mod epi_integration;
-mod event_loop_context;
+pub(crate) mod event_loop_context;
 pub mod run;
 
 #[cfg(target_os = "macos")]

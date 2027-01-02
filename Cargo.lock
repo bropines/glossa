@@ -2136,6 +2136,7 @@ dependencies = [
  "rodio",
  "security-framework",
  "serde",
+ "serde_json",
  "spellbook",
  "thiserror 2.0.30",
  "tracing",

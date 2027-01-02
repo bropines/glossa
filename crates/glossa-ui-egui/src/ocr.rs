@@ -63,8 +63,10 @@ pub struct OcrState {
     pub scale: f32,
     texture: Option<egui::TextureHandle>,
     drag_start: Option<egui::Pos2>,
-    /// The selection, in overlay points.
+    /// Overlay points for a single window, portal pixels for a tiled selector.
     pub selection: Option<Rect>,
+    tiles: Vec<Tile>,
+    drag_owner: Option<egui::ViewportId>,
     pub phase: Phase,
     pub lang: LangId,
     /// Where the window was asked to be, in desktop points.
@@ -79,6 +81,27 @@ pub struct OcrState {
     lifted: bool,
     /// How many times the window has been put back where it belongs.
     replaced: u32,
+}
+
+struct Tile {
+    connector: String,
+    bounds: Rect,
+    preview: image::RgbaImage,
+    texture: Option<egui::TextureHandle>,
+}
+
+impl OcrState {
+    pub fn set_tiles(&mut self, tiles: Vec<glossa_platform::capture::SelectorTile>) {
+        self.tiles = tiles
+            .into_iter()
+            .map(|t| Tile {
+                connector: t.connector,
+                bounds: Rect::from_min_size(pos2(t.bounds.x, t.bounds.y), vec2(t.bounds.width, t.bounds.height)),
+                preview: t.preview,
+                texture: None,
+            })
+            .collect();
+    }
 }
 
 /// A recognition running after the overlay closed: copy mode, or in place.
@@ -125,6 +148,8 @@ pub fn begin(app: &mut GlossaApp, action: Action, image: image::RgbaImage, origi
         texture: None,
         drag_start: None,
         selection: None,
+        tiles: Vec::new(),
+        drag_owner: None,
         phase: Phase::Selecting,
         lang: app.cfg.ocr.language,
         wanted,
@@ -317,6 +342,48 @@ pub fn recognize_region(app: &mut GlossaApp, rect: GRect) {
 
 pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     let Some(mut st) = app.ocr.take() else { return };
+    if !st.tiles.is_empty() {
+        let names = eframe::monitor_names();
+        if let Some(indices) = output_indices(&st.tiles, &names) {
+            // Both the crop and repeat/watch already use portal pixels.
+            st.scale = 1.0;
+            let mut tiles = std::mem::take(&mut st.tiles);
+            let mut keep = true;
+            for (tile, index) in tiles.iter_mut().zip(indices) {
+                let id = egui::ViewportId::from_hash_of((ID, &tile.connector));
+                let builder = egui::ViewportBuilder::default()
+                    .with_title(TITLE)
+                    .with_monitor(index)
+                    .with_decorations(false)
+                    .with_taskbar(false)
+                    .with_clamp_size_to_monitor_size(false);
+                ctx.show_viewport_immediate(id, builder, |ui, _| {
+                    let texture = tile.texture.get_or_insert_with(|| {
+                        let img = &tile.preview;
+                        let size = [img.width() as usize, img.height() as usize];
+                        let image = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                        tile.preview = image::RgbaImage::default();
+                        ui.ctx().load_texture(&tile.connector, image, egui::TextureOptions::NEAREST)
+                    });
+                    keep = selector(app, ui, &mut st, texture.id(), None, Some(tile.bounds));
+                });
+                if !keep {
+                    break;
+                }
+            }
+            if keep {
+                st.tiles = tiles;
+                app.ocr = Some(st);
+            }
+            return;
+        }
+        // A hotplug invalidates an in-progress selection. Never send it to
+        // OCR against an output that now has a different identity.
+        if st.tiles.iter().any(|t| t.texture.is_some()) {
+            return;
+        }
+        st.tiles.clear();
+    }
     let (w, h) = (st.image.width() as f32 / st.scale, st.image.height() as f32 / st.scale);
     let builder = egui::ViewportBuilder::default()
         .with_title(TITLE)
@@ -345,6 +412,19 @@ pub fn show(app: &mut GlossaApp, ctx: &egui::Context) {
     }
 }
 
+fn output_indices(tiles: &[Tile], names: &[Option<String>]) -> Option<Vec<usize>> {
+    if names.len() != tiles.len() {
+        return None;
+    }
+    tiles.iter().map(|tile| names.iter().position(|name| name.as_ref() == Some(&tile.connector))).collect()
+}
+
+fn portal_point(full: Rect, bounds: Option<Rect>, point: egui::Pos2) -> egui::Pos2 {
+    let Some(bounds) = bounds else { return point };
+    let p = egui::emath::RectTransform::from_to(full, bounds) * point;
+    pos2(p.x.round(), p.y.round())
+}
+
 fn overlay(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OcrState, size: egui::Vec2) -> bool {
     let ctx = ui.ctx().clone();
     // Put the window back where it was asked to be while AppKit keeps it
@@ -359,9 +439,6 @@ fn overlay(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OcrState, size: egui
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         ctx.request_repaint();
     }
-    if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested()) {
-        return false;
-    }
     let texture = st
         .texture
         .get_or_insert_with(|| {
@@ -370,27 +447,55 @@ fn overlay(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OcrState, size: egui
             ctx.load_texture("ocr-screenshot", img, egui::TextureOptions::LINEAR)
         })
         .clone();
+    selector(app, ui, st, texture.id(), Some(size), None)
+}
+
+fn selector(
+    app: &mut GlossaApp,
+    ui: &mut egui::Ui,
+    st: &mut OcrState,
+    texture: egui::TextureId,
+    size: Option<egui::Vec2>,
+    bounds: Option<Rect>,
+) -> bool {
+    let ctx = ui.ctx().clone();
+    if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested()) {
+        return false;
+    }
+    let id = ctx.viewport_id();
     let look = app.look.clone();
     let mut keep = true;
     egui::CentralPanel::no_frame().show(ui, |ui| {
         let full = ui.max_rect();
         let resp = ui.allocate_rect(full, Sense::click_and_drag());
         let p = ui.painter();
-        let picture = Rect::from_min_size(full.min + st.offset, size);
-        p.image(texture.id(), picture, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        let picture = size.map_or(full, |s| Rect::from_min_size(full.min + st.offset, s));
+        if !full.is_positive() {
+            return;
+        }
+        let to_global = egui::emath::RectTransform::from_to(full, bounds.unwrap_or(full));
+        let to_local = to_global.inverse();
+        p.image(texture, picture, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         let dim = Color32::from_black_alpha(110);
         match st.selection {
-            Some(sel) => {
-                for r in [
-                    Rect::from_min_max(full.min, pos2(full.max.x, sel.min.y)),
-                    Rect::from_min_max(pos2(full.min.x, sel.max.y), full.max),
-                    Rect::from_min_max(pos2(full.min.x, sel.min.y), pos2(sel.min.x, sel.max.y)),
-                    Rect::from_min_max(pos2(sel.max.x, sel.min.y), pos2(full.max.x, sel.max.y)),
-                ] {
-                    p.rect_filled(r, 0.0, dim);
+            Some(global) => {
+                let sel = to_local.transform_rect(global);
+                let clipped = sel.intersect(full);
+                if !clipped.is_positive() {
+                    p.rect_filled(full, 0.0, dim);
+                } else {
+                    let sel = clipped;
+                    for r in [
+                        Rect::from_min_max(full.min, pos2(full.max.x, sel.min.y)),
+                        Rect::from_min_max(pos2(full.min.x, sel.max.y), full.max),
+                        Rect::from_min_max(pos2(full.min.x, sel.min.y), pos2(sel.min.x, sel.max.y)),
+                        Rect::from_min_max(pos2(sel.max.x, sel.min.y), pos2(full.max.x, sel.max.y)),
+                    ] {
+                        p.rect_filled(r, 0.0, dim);
+                    }
                 }
                 p.rect_stroke(sel, 0.0, egui::Stroke::new(1.5, look.accent()), egui::StrokeKind::Outside);
-                let px = format!("{} × {}", (sel.width() * st.scale) as i32, (sel.height() * st.scale) as i32);
+                let px = format!("{} × {}", (global.width() * st.scale) as i32, (global.height() * st.scale) as i32);
                 p.text(
                     sel.left_top() - vec2(0.0, 4.0),
                     egui::Align2::LEFT_BOTTOM,
@@ -418,15 +523,27 @@ fn overlay(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OcrState, size: egui
                 // Where the button went down: egui calls it a drag only once
                 // the pointer has moved a little, and the corner must not
                 // move with that.
-                st.drag_start = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
+                st.drag_owner = Some(id);
+                st.drag_start = ui
+                    .input(|i| i.pointer.press_origin())
+                    .or(resp.interact_pointer_pos())
+                    .map(|p| portal_point(full, bounds, p));
                 st.phase = Phase::Selecting;
             }
             if let (Some(a), Some(b)) = (st.drag_start, resp.interact_pointer_pos()) {
-                if resp.dragged() {
-                    st.selection = Some(Rect::from_two_pos(a, b));
+                if st.drag_owner == Some(id) && (resp.dragged() || resp.drag_stopped()) {
+                    let mut end = portal_point(full, bounds, b);
+                    if bounds.is_some() {
+                        end = end.clamp(pos2(0., 0.), pos2(st.image.width() as f32, st.image.height() as f32));
+                    }
+                    let next = Rect::from_two_pos(a, end);
+                    if bounds.is_some() && st.selection != Some(next) {
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                    st.selection = Some(next);
                 }
             }
-            if resp.drag_stopped() {
+            if st.drag_owner == Some(id) && resp.drag_stopped() {
                 st.drag_start = None;
                 if let Some(sel) = st.selection.filter(|s| s.width() > 4.0 && s.height() > 4.0) {
                     match first_choice(app, st.action) {
@@ -444,8 +561,10 @@ fn overlay(app: &mut GlossaApp, ui: &mut egui::Ui, st: &mut OcrState, size: egui
         }
 
         if let (Some(sel), Phase::Choosing) = (st.selection, &st.phase) {
-            if let Some(choice) = toolbar(app, ui, sel, full) {
-                keep &= run(app, st, sel, choice);
+            if bounds.is_none() || st.drag_owner == Some(id) {
+                if let Some(choice) = toolbar(app, ui, to_local.transform_rect(sel).intersect(full), full) {
+                    keep &= run(app, st, sel, choice);
+                }
             }
         }
     });
@@ -726,6 +845,32 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn match_outputs_by_connector_and_reject_stale_layouts() {
+        let tile = |name: &str| Tile {
+            connector: name.into(),
+            bounds: Rect::ZERO,
+            preview: Default::default(),
+            texture: None,
+        };
+        let tiles = [tile("DP-6"), tile("HDMI-A-2")];
+        let names = [Some("HDMI-A-2".into()), Some("DP-6".into())];
+        assert_eq!(output_indices(&tiles, &names), Some(vec![1, 0]));
+        assert_eq!(output_indices(&tiles, &names[..1]), None);
+        assert_eq!(output_indices(&tiles, &[None, names[1].clone()]), None);
+    }
+
+    #[test]
+    fn fractional_drag_crosses_the_same_portal_seam_from_both_outputs() {
+        let left = Rect::from_min_size(egui::Pos2::ZERO, vec2(2048., 1152.));
+        let right = Rect::from_min_size(egui::Pos2::ZERO, vec2(1920., 1080.));
+        let a = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(2560., 1440.)));
+        let b = Some(Rect::from_min_size(pos2(2560., 90.), vec2(2400., 1350.)));
+        assert_eq!(portal_point(left, a, pos2(2040., 80.)), pos2(2550., 100.));
+        assert_eq!(portal_point(left, a, pos2(2056., 96.)), portal_point(right, b, pos2(8., 24.)));
+        assert_eq!(portal_point(right, b, pos2(8., 24.)), pos2(2570., 120.));
+    }
 
     #[test]
     fn panels_go_under_the_selection_or_above_it() {

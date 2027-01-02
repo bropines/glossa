@@ -49,6 +49,7 @@ wayland-capture = ["dep:xcap-linux"]
 xcap = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+serde_json = { workspace = true }
 arboard = { workspace = true, features = ["wayland-data-control"] }
 enigo = { version = "0.6", default-features = false, features = ["x11rb"] }
 x11rb = { version = "0.14", features = ["randr"] }

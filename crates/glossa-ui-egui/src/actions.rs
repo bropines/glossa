@@ -19,6 +19,12 @@ pub enum Task {
     Selection { action: Action, text: Option<String>, cursor: Option<(i32, i32)>, error: Option<glossa_core::Error> },
     /// The whole desktop, for the OCR overlay.
     Screenshot { action: Action, image: image::RgbaImage, origin: (i32, i32), error: Option<glossa_core::Error> },
+    Selector {
+        action: Action,
+        image: image::RgbaImage,
+        origin: (i32, i32),
+        tiles: Vec<glossa_platform::capture::SelectorTile>,
+    },
     /// A translation made for an action with no window (copy, replace, listen).
     Translated { action: Action, text: String, error: Option<glossa_core::Error> },
     /// A step finished; tell the user how it went.
@@ -230,13 +236,17 @@ fn capture(app: &mut GlossaApp, action: Action) {
 }
 
 fn grab_screen(app: &mut GlossaApp, action: Action) {
+    let wayland = app.native_wayland();
     let tx = app.tasks_tx.clone();
     let ctx = app.ctx.clone();
     std::thread::spawn(move || {
         // Let the hotkey's own key-up and any menu close before the shot.
         std::thread::sleep(Duration::from_millis(120));
         let task = match glossa_platform::capture::capture_virtual_desktop() {
-            Ok((image, x, y)) => Task::Screenshot { action, image, origin: (x, y), error: None },
+            Ok((image, x, y)) => {
+                let tiles = if wayland { glossa_platform::capture::selector_tiles(&image) } else { Vec::new() };
+                Task::Selector { action, image, origin: (x, y), tiles }
+            }
             Err(e) => Task::Screenshot { action, image: image::RgbaImage::new(1, 1), origin: (0, 0), error: Some(e) },
         };
         let _ = tx.send(task);
@@ -301,6 +311,12 @@ pub fn on_task(app: &mut GlossaApp, task: Task) {
                 app.report(&glossa_core::Error::EmptyInput);
             }
         },
+        Task::Selector { action, image, origin, tiles } => {
+            crate::ocr::begin(app, action, image, origin);
+            if let Some(state) = &mut app.ocr {
+                state.set_tiles(tiles);
+            }
+        }
         Task::Screenshot { action, image, origin, error } => match error {
             Some(e) => {
                 tracing::warn!("screen capture failed: {e}");

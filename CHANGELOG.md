@@ -7,6 +7,13 @@ the notes of its GitHub release.
 
 ## [Unreleased]
 
+### Fixed
+
+- On KDE Wayland, the OCR selector matches each monitor to its part of
+  the portal screenshot, even with different scales and a right-hand
+  primary monitor. The preview reduces blur on the 100% monitor when
+  the portal enlarges it to 125%. Recognition uses the original crop.
+
 ## [0.2.3] - 2026-12-27
 
 ### Added

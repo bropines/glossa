@@ -190,6 +190,17 @@ pub use web::{WebLogger, WebRunner};
 #[cfg(any(feature = "glow", feature = "wgpu_no_default_features"))]
 mod native;
 
+/// Glossa patch: connector names in the order used by ViewportBuilder::with_monitor.
+/// Only available during a native event loop callback.
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(feature = "glow", feature = "wgpu_no_default_features"))]
+pub fn monitor_names() -> Vec<Option<String>> {
+    native::event_loop_context::with_current_event_loop(|event_loop| {
+        event_loop.available_monitors().map(|m| m.name()).collect()
+    })
+    .unwrap_or_default()
+}
+
 #[cfg(target_os = "macos")]
 pub use native::macos::WindowChromeMetrics;
 

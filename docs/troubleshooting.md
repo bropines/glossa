@@ -306,6 +306,13 @@ provider's NAT.
 
 ## Text recognition finds nothing
 
+On KDE Wayland, if the frozen preview appears on the wrong screen, check
+that `kscreen-doctor -j` lists both active outputs. Glossa uses their
+connector names, positions and scales to split the portal screenshot.
+If the layout is missing, mirrored or inconsistent with the screenshot,
+Glossa falls back to one window. A scaled screenshot can lose detail.
+Preview sharpening does not change the pixels sent for recognition.
+
 - **macOS, nothing is captured or the picture is only the desktop
   background**: Screen Recording is not granted, or Glossa was not
   restarted after granting it ([above](#macos-permissions)).

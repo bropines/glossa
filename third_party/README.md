@@ -11,6 +11,9 @@ tag (the crate on crates.io comes without them); copy the new tag's when
 upgrading. Unchanged except for these fixes, marked `Glossa patch` in the
 source:
 
+- `src/lib.rs` and `src/native/mod.rs` expose monitor names in winit order
+  so the Wayland OCR selector can match KDE connectors to viewport indices.
+
 - `src/epi.rs` and `src/native/wgpu_integration.rs`: the native winit
   viewport loop accepts an application painter. Glossa uses this hook
   for Direct3D 11 and older feature levels, sharing the DX12 window,
